@@ -56,7 +56,7 @@ ai_*              = 2 * nnz / bytes_*        FLOP/byte
 
 `ai_x_reused` is the higher intensity (optimistic locality). `ai_x_reloaded` is the lower intensity (no reuse of `x`). Measured traffic for an irregular matrix sits between them.
 
-These GB/s numbers are model estimates. They are not `perf` or LIKWID. Hardware counters belong to the locality milestone.
+These GB/s numbers are model estimates. They are not `perf` or LIKWID counter measurements.
 
 `row_ptr` is 8 bytes so a matrix with more than `2^31 - 1` nonzeros can still be indexed. Column indices are 4 bytes, so `nrows` and `ncols` must be at most `2^31 - 1`.
 

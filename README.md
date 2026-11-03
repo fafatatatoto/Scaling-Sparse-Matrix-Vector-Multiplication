@@ -1,4 +1,4 @@
-# SpMV Performance Study: Roofline, OpenMP, and MPI
+# Scaling Sparse Matrix-Vector Multiplication: From Roofline to MPI
 
 Sparse matrix-vector multiplication (`y = Ax`, double precision), built step by step to answer the questions in lecture 12 with measurements from one machine. Each nonzero costs one multiply-add (2 flops) but requires loading a value and a column index, so the kernel is expected to be memory-bound, not compute-bound.
 
@@ -44,7 +44,7 @@ Performance numbers come from Release only (`-O3 -march=native`, no `-ffast-math
 
 `--check` compares CSR against a triplet reference using an `x` that varies by column. Timed runs use `x = 1`.
 
-Output columns that map to the milestone exit conditions:
+Main output columns:
 
 | Column | Meaning |
 | --- | --- |

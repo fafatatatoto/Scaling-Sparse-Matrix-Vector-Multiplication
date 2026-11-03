@@ -3,3 +3,5 @@ data/
 results/*.csv
 compile_commands.json
 .cache/
+resources/
+*:Zone.Identifier
