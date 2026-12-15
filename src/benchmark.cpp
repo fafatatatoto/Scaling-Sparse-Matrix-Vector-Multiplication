@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <omp.h>
 #include <span>
 #include <stdexcept>
 #include <vector>
@@ -43,6 +44,50 @@ void fill_result(BenchResult& result, const timed::Samples& samples, double flop
 
 }  // namespace
 
+const char* to_string(Kernel kernel) {
+  switch (kernel) {
+    case Kernel::serial:
+      return "serial";
+    case Kernel::omp:
+      return "omp";
+  }
+  return "unknown";
+}
+
+int omp_threads() {
+  return omp_get_max_threads();
+}
+
+std::string omp_schedule() {
+  omp_sched_t kind{};
+  int chunk = 0;
+  omp_get_schedule(&kind, &chunk);
+  // Drop the monotonic modifier bit; only the base kind matters here.
+  const unsigned base = static_cast<unsigned>(kind) & ~static_cast<unsigned>(omp_sched_monotonic);
+  std::string name;
+  switch (base) {
+    case omp_sched_static:
+      name = "static";
+      break;
+    case omp_sched_dynamic:
+      name = "dynamic";
+      break;
+    case omp_sched_guided:
+      name = "guided";
+      break;
+    case omp_sched_auto:
+      name = "auto";
+      break;
+    default:
+      name = "unknown";
+      break;
+  }
+  if (chunk > 0) {
+    name += "," + std::to_string(chunk);
+  }
+  return name;
+}
+
 const char* build_flags() {
 #ifdef NDEBUG
   return "-O3 -march=native";
@@ -67,8 +112,9 @@ BenchResult run_benchmark(const CsrMatrix& A, const BenchConfig& config) {
   const std::span<const double> x_span(x);
   const std::span<double> y_span(y);
 
+  const auto kernel = config.kernel == Kernel::omp ? csr_spmv_omp : csr_spmv;
   const timed::Samples samples = timed::run(config, [&] {
-    csr_spmv(A, x_span, y_span);
+    kernel(A, x_span, y_span);
     if (!y.empty()) {
       g_observed = y[0];
     }

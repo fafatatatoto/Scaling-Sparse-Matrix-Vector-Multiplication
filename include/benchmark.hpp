@@ -3,10 +3,16 @@
 #include "csr_matrix.hpp"
 
 #include <cstdint>
+#include <string>
 
 namespace spmv {
 
+enum class Kernel { serial, omp };
+
+const char* to_string(Kernel kernel);
+
 struct BenchConfig {
+  Kernel kernel = Kernel::serial;
   int warmup_batches = 2;
   int min_samples = 7;
   int max_samples = 100;
@@ -38,6 +44,13 @@ BenchResult run_benchmark(const CsrMatrix& A, const BenchConfig& config = {});
 // Times dense y = A*x, A filled with ones. Both byte-model columns describe
 // the same traffic: A streams once and x is read once.
 BenchResult run_dense_benchmark(int64_t n, const BenchConfig& config = {});
+
+// Threads an OpenMP parallel region would use now (omp_get_max_threads).
+int omp_threads();
+
+// The schedule(runtime) setting now, e.g. "static", "dynamic,64".
+// A chunk of 0 or less means the implementation default and is not printed.
+std::string omp_schedule();
 
 const char* build_flags();
 const char* compiler_id();

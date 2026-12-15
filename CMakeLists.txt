@@ -6,6 +6,8 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
+find_package(OpenMP REQUIRED)
+
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
   message(STATUS "CMAKE_BUILD_TYPE not set, defaulting to Release")
   set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
@@ -42,6 +44,7 @@ add_library(spmv_core
   src/benchmark.cpp
 )
 target_include_directories(spmv_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(spmv_core PUBLIC OpenMP::OpenMP_CXX)
 spmv_warnings(spmv_core)
 spmv_optimize(spmv_core)
 

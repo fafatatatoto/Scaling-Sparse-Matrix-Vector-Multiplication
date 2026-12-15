@@ -17,4 +17,11 @@ struct TrafficEstimate {
 
 TrafficEstimate estimate_traffic(const CsrMatrix& A);
 
+// Work imbalance of schedule(static) with no chunk over `threads` threads.
+// Rows are cut into contiguous blocks the way libgomp does it: with
+// q = nrows / threads and r = nrows % threads, the first r threads get q + 1
+// rows and the rest get q. Returns max block nnz / (nnz / threads).
+// 1 is perfect balance; static speedup cannot exceed threads / imbalance.
+double static_imbalance(const CsrMatrix& A, int threads);
+
 }  // namespace spmv

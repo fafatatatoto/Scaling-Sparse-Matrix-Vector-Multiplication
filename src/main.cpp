@@ -3,11 +3,13 @@
 #include "dense.hpp"
 #include "machine.hpp"
 #include "mm_io.hpp"
+#include "traffic.hpp"
 
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <omp.h>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -21,11 +23,16 @@ void usage(std::ostream& out) {
        spmv --dense N [options]
        spmv --machine [options]
 
-Serial CSR SpMV benchmark. Times y = A*x with x = 1.
+CSR SpMV benchmark. Times y = A*x with x = 1.
+The serial kernel runs by default; --omp selects the OpenMP row-parallel kernel.
 --dense N times a dense n-by-n matvec filled with ones.
---machine measures the single-thread FMA peak and STREAM triad roof.
+--machine measures the single-thread FMA peak and STREAM triad roof;
+with --omp the triad runs on the OpenMP threads instead.
 
 Options:
+  --omp                time the OpenMP kernel (schedule from OMP_SCHEDULE),
+                       or with --machine, run the STREAM triad in parallel
+  --threads N          OpenMP thread count; overrides OMP_NUM_THREADS (needs --omp)
   --check              compare CSR against a triplet reference, then benchmark
   --csv                print a CSV header and one row on stdout
   --csv-out FILE       append one CSV row to FILE
@@ -64,12 +71,29 @@ const char* csv_header() {
   return "matrix,nrows,ncols,stored_nnz,expanded_nnz,nnz,symmetry,field,"
          "median_s,min_s,max_s,gflops,"
          "bytes_x_reused,bytes_x_reloaded,gbps_x_reused,gbps_x_reloaded,"
-         "ai_x_reused,ai_x_reloaded,unique_cols,samples,batch";
+         "ai_x_reused,ai_x_reloaded,unique_cols,samples,batch,"
+         "kernel,threads,schedule,static_imbalance";
+}
+
+// How the kernel ran: which kernel, how many threads, which schedule.
+struct RunInfo {
+  std::string kernel;
+  int threads = 1;
+  std::string schedule;
+  double static_imbalance = 1.0;
+};
+
+RunInfo run_info(spmv::Kernel kernel, const spmv::CsrMatrix& A) {
+  if (kernel == spmv::Kernel::omp) {
+    const int threads = spmv::omp_threads();
+    return {spmv::to_string(kernel), threads, spmv::omp_schedule(), spmv::static_imbalance(A, threads)};
+  }
+  return {spmv::to_string(kernel), 1, "none", 1.0};
 }
 
 std::string csv_row_raw(const std::string& matrix, long long nrows, long long ncols, long long stored,
                         long long expanded, long long nnz, const char* symmetry, const char* field,
-                        const spmv::BenchResult& result) {
+                        const spmv::BenchResult& result, const RunInfo& info) {
   std::ostringstream out;
   out << std::setprecision(16) << std::scientific;
   out << csv_quote(matrix) << ',' << nrows << ',' << ncols << ',' << stored << ',' << expanded << ','
@@ -77,14 +101,15 @@ std::string csv_row_raw(const std::string& matrix, long long nrows, long long nc
       << result.max_s << ',' << result.gflops << ',' << result.bytes_x_reused << ','
       << result.bytes_x_reloaded << ',' << result.gbps_x_reused << ',' << result.gbps_x_reloaded << ','
       << result.ai_x_reused << ',' << result.ai_x_reloaded << ',' << result.unique_cols << ','
-      << result.samples << ',' << result.batch;
+      << result.samples << ',' << result.batch << ',' << info.kernel << ',' << info.threads << ','
+      << csv_quote(info.schedule) << ',' << info.static_imbalance;
   return out.str();
 }
 
 std::string csv_row(const std::string& matrix, const spmv::MtxData& mtx, const spmv::CsrMatrix& A,
-                    const spmv::BenchResult& result) {
+                    const spmv::BenchResult& result, const RunInfo& info) {
   return csv_row_raw(matrix, A.nrows, A.ncols, mtx.stored_nnz, static_cast<long long>(mtx.row.size()),
-                     A.nnz, spmv::to_string(mtx.symmetry), spmv::to_string(mtx.field), result);
+                     A.nnz, spmv::to_string(mtx.symmetry), spmv::to_string(mtx.field), result, info);
 }
 
 void print_int(const char* key, long long value) {
@@ -114,7 +139,7 @@ void write_csv_file(const std::filesystem::path& path, const std::string& header
   out << row << '\n';
 }
 
-void print_benchmark(const spmv::BenchResult& result) {
+void print_benchmark(const spmv::BenchResult& result, const RunInfo& info) {
   print_int("unique_cols", result.unique_cols);
   print_float("median_s", result.median_s);
   print_float("min_s", result.min_s);
@@ -128,12 +153,17 @@ void print_benchmark(const spmv::BenchResult& result) {
   print_float("bytes_x_reloaded", result.bytes_x_reloaded);
   print_int("samples", result.samples);
   print_int("batch", result.batch);
+  print_text("kernel", info.kernel);
+  print_int("threads", info.threads);
+  print_text("schedule", info.schedule);
+  print_float("static_imbalance", info.static_imbalance);
   print_text("compiler", spmv::compiler_id());
   print_text("build", spmv::build_flags());
 }
 
 const char* machine_header() {
-  return "cpu,llc_bytes,peak_isa,peak_gflops,stream_gbps,stream_n,stream_bytes,peak_median_s,stream_median_s";
+  return "cpu,llc_bytes,peak_isa,peak_gflops,stream_gbps,stream_n,stream_bytes,peak_median_s,stream_median_s,"
+         "stream_threads,read_gbps,read_median_s";
 }
 
 std::string machine_row(const spmv::MachineRoof& roof) {
@@ -141,17 +171,20 @@ std::string machine_row(const spmv::MachineRoof& roof) {
   out << std::setprecision(16) << std::scientific;
   out << csv_quote(roof.cpu) << ',' << roof.llc_bytes << ',' << roof.peak_isa << ',' << roof.peak_gflops
       << ',' << roof.stream_gbps << ',' << roof.stream_n << ',' << roof.stream_bytes << ','
-      << roof.peak_median_s << ',' << roof.stream_median_s;
+      << roof.peak_median_s << ',' << roof.stream_median_s << ',' << roof.stream_threads << ',' << roof.read_gbps << ','
+      << roof.read_median_s;
   return out.str();
 }
 
 int run_machine(bool csv, const std::string& csv_out, const spmv::BenchConfig& config) {
-  const spmv::MachineRoof roof = spmv::measure_machine(config);
+  const bool parallel = config.kernel == spmv::Kernel::omp;
+  const spmv::MachineRoof roof = spmv::measure_machine(config, parallel);
   const std::string row = machine_row(roof);
   if (csv) {
     std::cout << machine_header() << '\n' << row << '\n';
   } else {
-    std::cout << "# single-thread roofs; see docs/methodology.md\n";
+    std::cout << (parallel ? "# single-thread FMA peak, parallel STREAM triad; see docs/methodology.md\n"
+                           : "# single-thread roofs; see docs/methodology.md\n");
     print_text("cpu", roof.cpu);
     print_int("llc_bytes", roof.llc_bytes);
     print_text("peak_isa", roof.peak_isa);
@@ -161,6 +194,9 @@ int run_machine(bool csv, const std::string& csv_out, const spmv::BenchConfig& c
     print_float("stream_bytes", roof.stream_bytes);
     print_float("peak_median_s", roof.peak_median_s);
     print_float("stream_median_s", roof.stream_median_s);
+    print_int("stream_threads", roof.stream_threads);
+    print_float("read_gbps", roof.read_gbps);
+    print_float("read_median_s", roof.read_median_s);
     print_text("compiler", spmv::compiler_id());
     print_text("build", spmv::build_flags());
   }
@@ -173,7 +209,8 @@ int run_machine(bool csv, const std::string& csv_out, const spmv::BenchConfig& c
 int run_dense(int64_t n, bool csv, const std::string& csv_out, const spmv::BenchConfig& config) {
   const spmv::BenchResult result = spmv::run_dense_benchmark(n, config);
   const long long nn = n * n;
-  const std::string row = csv_row_raw("dense", n, n, nn, nn, nn, "dense", "real", result);
+  const RunInfo info{"dense", 1, "none", 1.0};
+  const std::string row = csv_row_raw("dense", n, n, nn, nn, nn, "dense", "real", result, info);
   if (csv) {
     std::cout << csv_header() << '\n' << row << '\n';
   } else {
@@ -184,7 +221,7 @@ int run_dense(int64_t n, bool csv, const std::string& csv_out, const spmv::Bench
     print_int("nrows", n);
     print_int("ncols", n);
     print_int("nnz", nn);
-    print_benchmark(result);
+    print_benchmark(result, info);
   }
   if (!csv_out.empty()) {
     write_csv_file(csv_out, csv_header(), row);
@@ -198,6 +235,7 @@ int run(int argc, char** argv) {
   bool csv = false;
   bool machine = false;
   int dense_n = -1;
+  int threads = 0;
   std::string csv_out;
   spmv::BenchConfig config;
 
@@ -211,6 +249,13 @@ int run(int argc, char** argv) {
       check = true;
     } else if (arg == "--csv") {
       csv = true;
+    } else if (arg == "--omp") {
+      config.kernel = spmv::Kernel::omp;
+    } else if (arg == "--threads") {
+      threads = std::stoi(require_value(i, argc, argv, "--threads"));
+      if (threads < 1) {
+        throw std::runtime_error("--threads must be >= 1");
+      }
     } else if (arg == "--machine") {
       machine = true;
     } else if (arg == "--dense") {
@@ -241,6 +286,15 @@ int run(int argc, char** argv) {
     usage(std::cerr);
     return 1;
   }
+  if (threads > 0 && config.kernel != spmv::Kernel::omp) {
+    throw std::runtime_error("--threads needs --omp");
+  }
+  if (config.kernel == spmv::Kernel::omp && dense_n >= 0) {
+    throw std::runtime_error("--omp applies to a matrix file or --machine, not --dense");
+  }
+  if (threads > 0) {
+    omp_set_num_threads(threads);
+  }
   if (machine) {
     return run_machine(csv, csv_out, config);
   }
@@ -266,7 +320,8 @@ int run(int argc, char** argv) {
   }
 
   const spmv::BenchResult result = spmv::run_benchmark(matrix, config);
-  const std::string row = csv_row(matrix_path, mtx, matrix, result);
+  const RunInfo info = run_info(config.kernel, matrix);
+  const std::string row = csv_row(matrix_path, mtx, matrix, result, info);
 
   if (csv) {
     std::cout << csv_header() << '\n' << row << '\n';
@@ -280,7 +335,7 @@ int run(int argc, char** argv) {
     print_int("stored_nnz", mtx.stored_nnz);
     print_int("expanded_nnz", static_cast<long long>(mtx.row.size()));
     print_int("nnz", matrix.nnz);
-    print_benchmark(result);
+    print_benchmark(result, info);
   }
 
   if (!csv_out.empty()) {

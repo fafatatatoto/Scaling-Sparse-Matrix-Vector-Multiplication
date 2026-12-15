@@ -4,12 +4,15 @@
 #include "mm_io.hpp"
 #include "source_dir.hpp"
 #include "spmv.hpp"
+#include "stream.hpp"
 #include "traffic.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <iostream>
+#include <omp.h>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -301,6 +304,116 @@ void test_benchmark_formula() {
   EXPECT_CLOSE(result.ai_x_reloaded, 12.0 / 224.0);
 }
 
+// The OpenMP kernel sums each row in the same order as the serial one,
+// so the results must match exactly, for any thread count and schedule.
+void test_omp_matches_serial() {
+  omp_sched_t saved_kind{};
+  int saved_chunk = 0;
+  omp_get_schedule(&saved_kind, &saved_chunk);
+  const int saved_threads = omp_get_max_threads();
+
+  const char* fixtures[] = {"tiny.mtx", "tiny_symmetric.mtx", "tiny_skew.mtx", "tiny_pattern.mtx",
+                            "tiny_duplicates.mtx", "tiny_rectangular.mtx", "tiny_integer.mtx"};
+  const std::pair<omp_sched_t, int> schedules[] = {
+      {omp_sched_static, 0}, {omp_sched_static, 1}, {omp_sched_dynamic, 1}, {omp_sched_dynamic, 2},
+      {omp_sched_guided, 0}};
+
+  for (const char* name : fixtures) {
+    const spmv::CsrMatrix matrix = load_fixture(name);
+    std::vector<double> x(static_cast<std::size_t>(matrix.ncols));
+    for (std::size_t j = 0; j < x.size(); ++j) {
+      x[j] = 1.0 + 0.25 * static_cast<double>(j % 17);
+    }
+    const std::vector<double> want = multiply(matrix, x);
+
+    for (const auto& [kind, chunk] : schedules) {
+      omp_set_schedule(kind, chunk);
+      for (int threads : {1, 2, 3, 8}) {
+        omp_set_num_threads(threads);
+        std::vector<double> got(static_cast<std::size_t>(matrix.nrows), -1.0);
+        spmv::csr_spmv_omp(matrix, x, got);
+        if (got != want) {
+          fail(std::string("csr_spmv_omp differs from csr_spmv on ") + name + " with " +
+               std::to_string(threads) + " threads, schedule " + std::to_string(static_cast<int>(kind)) +
+               "," + std::to_string(chunk));
+        }
+      }
+    }
+  }
+
+  // Wrong sizes are rejected, as in the serial kernel.
+  const spmv::CsrMatrix matrix = load_fixture("tiny.mtx");
+  std::vector<double> short_x(static_cast<std::size_t>(matrix.ncols) - 1, 1.0);
+  std::vector<double> y(static_cast<std::size_t>(matrix.nrows), 0.0);
+  bool threw = false;
+  try {
+    spmv::csr_spmv_omp(matrix, short_x, y);
+  } catch (const std::invalid_argument&) {
+    threw = true;
+  }
+  EXPECT(threw);
+
+  omp_set_schedule(saved_kind, saved_chunk);
+  omp_set_num_threads(saved_threads);
+}
+
+void test_static_imbalance() {
+  // tiny.mtx row lengths are 2, 1, 2, 1 (nnz 6).
+  const spmv::CsrMatrix matrix = load_fixture("tiny.mtx");
+  EXPECT_CLOSE(spmv::static_imbalance(matrix, 1), 1.0);
+  EXPECT_CLOSE(spmv::static_imbalance(matrix, 2), 1.0);        // {2,1} {2,1}
+  EXPECT_CLOSE(spmv::static_imbalance(matrix, 3), 3.0 / 2.0);  // {2,1} {2} {1}
+  EXPECT_CLOSE(spmv::static_imbalance(matrix, 4), 2.0 / 1.5);  // one row each
+  EXPECT_CLOSE(spmv::static_imbalance(matrix, 8), 2.0 / 0.75); // four threads idle
+}
+
+void test_stream_triad_omp() {
+  const int64_t n = 1000;
+  std::vector<double> b(static_cast<std::size_t>(n));
+  std::vector<double> c(static_cast<std::size_t>(n));
+  for (int64_t i = 0; i < n; ++i) {
+    b[static_cast<std::size_t>(i)] = static_cast<double>(i);
+    c[static_cast<std::size_t>(i)] = 0.5 * static_cast<double>(i % 7);
+  }
+  std::vector<double> want(static_cast<std::size_t>(n));
+  std::vector<double> got(static_cast<std::size_t>(n), -1.0);
+  spmv::stream_triad(want.data(), b.data(), c.data(), n, 3.0);
+  spmv::stream_triad_omp(got.data(), b.data(), c.data(), n, 3.0);
+  EXPECT(got == want);
+}
+
+void test_stream_read() {
+  // Small integers sum exactly in any order.
+  for (int64_t n : {int64_t{0}, int64_t{1}, int64_t{15}, int64_t{16}, int64_t{17}, int64_t{1000}}) {
+    std::vector<double> a(static_cast<std::size_t>(n));
+    double want = 0.0;
+    for (int64_t i = 0; i < n; ++i) {
+      a[static_cast<std::size_t>(i)] = static_cast<double>(i % 13);
+      want += static_cast<double>(i % 13);
+    }
+    EXPECT(spmv::stream_read(a.data(), n) == want);
+    for (int threads : {1, 3, 8}) {
+      omp_set_num_threads(threads);
+      EXPECT(spmv::stream_read_omp(a.data(), n) == want);
+    }
+  }
+}
+
+void test_omp_schedule_string() {
+  omp_sched_t saved_kind{};
+  int saved_chunk = 0;
+  omp_get_schedule(&saved_kind, &saved_chunk);
+
+  omp_set_schedule(omp_sched_static, 0);
+  EXPECT(spmv::omp_schedule() == "static");
+  omp_set_schedule(omp_sched_dynamic, 64);
+  EXPECT(spmv::omp_schedule() == "dynamic,64");
+  omp_set_schedule(omp_sched_guided, 8);
+  EXPECT(spmv::omp_schedule() == "guided,8");
+
+  omp_set_schedule(saved_kind, saved_chunk);
+}
+
 }  // namespace
 
 int main() {
@@ -318,6 +431,11 @@ int main() {
   test_rejections();
   test_dense();
   test_benchmark_formula();
+  test_omp_matches_serial();
+  test_omp_schedule_string();
+  test_static_imbalance();
+  test_stream_triad_omp();
+  test_stream_read();
 
   if (g_failed != 0) {
     std::cerr << g_failed << " check(s) failed\n";

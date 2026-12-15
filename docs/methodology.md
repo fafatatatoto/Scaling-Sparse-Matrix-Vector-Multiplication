@@ -6,6 +6,8 @@ This file is the contract for later figures. If a definition changes, change it 
 
 Serial CSR, double precision, `y = Ax`. Each stored nonzero after symmetric expansion contributes one multiply and one add.
 
+`--omp` times the OpenMP row-parallel kernel instead. It splits rows across threads with `schedule(runtime)`, so the schedule comes from `OMP_SCHEDULE` and the thread count from `OMP_NUM_THREADS` or `--threads N`. Each row is summed in the same order as the serial kernel, so `y` is bitwise identical; the test suite checks this. Flops and model bytes do not depend on the thread count.
+
 Timed runs use `x = 1`. That vector is reproducible and avoids denormals. It does not check column indices: with every `x[j]` equal, a wrong column still produces the row sum. `--check` uses `x[j] = 1 + 0.25 * (j % 17)` and a separate triplet accumulator.
 
 ## Compiler
@@ -81,8 +83,22 @@ Fortran `D` exponents (`2.5D+01`) are accepted.
 `--csv` writes this header. Plot scripts select columns by name.
 
 ```text
-matrix,nrows,ncols,stored_nnz,expanded_nnz,nnz,symmetry,field,median_s,min_s,max_s,gflops,bytes_x_reused,bytes_x_reloaded,gbps_x_reused,gbps_x_reloaded,ai_x_reused,ai_x_reloaded,unique_cols,samples,batch
+matrix,nrows,ncols,stored_nnz,expanded_nnz,nnz,symmetry,field,median_s,min_s,max_s,gflops,bytes_x_reused,bytes_x_reloaded,gbps_x_reused,gbps_x_reloaded,ai_x_reused,ai_x_reloaded,unique_cols,samples,batch,kernel,threads,schedule,static_imbalance
 ```
+
+`kernel` is `serial`, `omp`, or `dense`. `threads` is the OpenMP thread count for `omp` and 1 otherwise. `schedule` is the `schedule(runtime)` setting in effect, such as `static` or `dynamic,64`, and `none` for serial and dense rows. `static_imbalance` is defined under [Load balance](#load-balance); it is 1 for serial and dense rows. Do not append rows to a CSV written before these three columns existed.
+
+## Load balance
+
+`static_imbalance` models `schedule(static)` with no chunk on `threads` threads. Rows are cut into contiguous blocks the way libgomp does it: with `q = nrows / T` and `r = nrows % T`, the first `r` threads get `q + 1` rows and the rest get `q`.
+
+```text
+static_imbalance = max over threads of block nnz / (nnz / T)
+```
+
+It counts nonzeros only, so it assumes every thread runs at the same speed. Static speedup cannot exceed `T / static_imbalance`. On a hybrid CPU (performance and efficiency cores) static is also slowed by the slower cores, which this number does not see; a gap between static and dynamic beyond what `static_imbalance` predicts points to that.
+
+The column is computed for every schedule, so on a `dynamic` row it still describes what static would have done.
 
 ## Correctness tolerance
 
@@ -106,6 +122,14 @@ The two CSR columns `bytes_x_reused` and `bytes_x_reloaded` are both set to that
 
 `--machine` measures the roofs used on the serial roofline. Both kernels are single-threaded, matching serial SpMV.
 
+`--machine --omp --threads T` runs the triad on `T` threads with `schedule(static)` and fills the arrays with the same split first, so each page is first touched by the thread that streams it. The FMA peak stays single-threaded. `stream_threads` records the thread count.
+
+The same run also measures a read-only roof: the sum of one array of `stream_n` doubles, 8 bytes per element, with sixteen independent accumulators so add latency does not limit it. With `--omp`, thread `i` sums the block that `schedule(static)` gives it, matching the first touch. This is `read_gbps`.
+
+Milestone 2 uses `read_gbps` as the bandwidth roof, not the triad. SpMV traffic is almost all reads (only `y` is written, `16 * nrows` bytes), and the triad both writes a third of its bytes and does not count the write-allocate, so it sits below what a read-mostly kernel can pull. In the first M2 run several DRAM-sized matrices exceeded the triad roof, which is why it was replaced.
+
+The roof for `T` threads is the maximum measured over all thread counts up to `T`. More threads cannot lower the memory system's capacity; a dip at large `T` (seen at 12 threads under WSL) is contention or preemption, and it belongs to the kernel's curve, not the ceiling.
+
 - Compute roof: eight independent register FMAs, selected from AVX-512, AVX2 FMA, or scalar by the compiler's `-march=native` macros. An FMA counts as two flops. This is a measured rate, not a vendor peak.
 - Bandwidth roof: a triad `a[i] = b[i] + scalar * c[i]`. Each array is at least four times the last-level cache and at most 256 MiB. Bytes follow the STREAM convention, `24 * n` (two reads and one write), not the write-allocate count used for SpMV's `y`.
 
@@ -114,5 +138,5 @@ The roofline y-axis is measured GFLOP/s. The x-axis for CSR is the segment from 
 Machine CSV header:
 
 ```text
-cpu,llc_bytes,peak_isa,peak_gflops,stream_gbps,stream_n,stream_bytes,peak_median_s,stream_median_s
+cpu,llc_bytes,peak_isa,peak_gflops,stream_gbps,stream_n,stream_bytes,peak_median_s,stream_median_s,stream_threads,read_gbps,read_median_s
 ```

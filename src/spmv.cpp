@@ -29,7 +29,7 @@ void csr_spmv(const CsrMatrix& A, std::span<const double> x, std::span<double> y
 
 void csr_spmv_omp(const CsrMatrix& A, std::span<const double> x, std::span<double> y) {
   if (x.size() != static_cast<std::size_t>(A.ncols) || y.size() != static_cast<std::size_t>(A.nrows)) {
-    throw std::invalid_argument("csr_spmv: x and y dimensions do not match A");
+    throw std::invalid_argument("csr_spmv_omp: x and y dimensions do not match A");
   }
 
   const int64_t nrows = A.nrows;
@@ -39,6 +39,7 @@ void csr_spmv_omp(const CsrMatrix& A, std::span<const double> x, std::span<doubl
   const double* x_data = x.data();
   double* y_data = y.data();
 
+  #pragma omp parallel for schedule(runtime)
   for (int64_t row = 0; row < nrows; ++row) {
     double sum = 0.0;
     const int64_t begin = row_ptr[row];
@@ -47,7 +48,8 @@ void csr_spmv_omp(const CsrMatrix& A, std::span<const double> x, std::span<doubl
       sum += values[k] * x_data[col_idx[k]];
     }
     y_data[row] = sum;
-  }
+  } 
+  
 }
 
 

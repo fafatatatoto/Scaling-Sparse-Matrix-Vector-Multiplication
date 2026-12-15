@@ -7,6 +7,8 @@
 #include <algorithm>
 #include <cctype>
 #include <fstream>
+#include <memory>
+#include <omp.h>
 #include <optional>
 #include <string>
 #include <vector>
@@ -94,7 +96,7 @@ int64_t stream_length(int64_t cache_bytes) {
 
 }  // namespace
 
-MachineRoof measure_machine(const BenchConfig& config) {
+MachineRoof measure_machine(const BenchConfig& config, bool parallel_stream) {
   MachineRoof roof;
   roof.cpu = cpu_model();
   roof.llc_bytes = llc_bytes();
@@ -108,18 +110,38 @@ MachineRoof measure_machine(const BenchConfig& config) {
     roof.peak_gflops = flops / peak.median_s / 1e9;
   }
 
-  std::vector<double> a(static_cast<std::size_t>(roof.stream_n), 0.0);
-  std::vector<double> b(static_cast<std::size_t>(roof.stream_n), 1.0);
-  std::vector<double> c(static_cast<std::size_t>(roof.stream_n), 1.1);
+  // Uninitialized storage, then filled with the same static split the triad
+  // uses, so each page is first touched by the thread that later streams it.
+  const int64_t n = roof.stream_n;
+  const std::unique_ptr<double[]> a(new double[static_cast<std::size_t>(n)]);
+  const std::unique_ptr<double[]> b(new double[static_cast<std::size_t>(n)]);
+  const std::unique_ptr<double[]> c(new double[static_cast<std::size_t>(n)]);
+  roof.stream_threads = parallel_stream ? omp_get_max_threads() : 1;
+#pragma omp parallel for schedule(static) if (parallel_stream)
+  for (int64_t i = 0; i < n; ++i) {
+    a[i] = 0.0;
+    b[i] = 1.0;
+    c[i] = 1.1;
+  }
   const double scalar = 1.0001;
+  const auto triad = parallel_stream ? stream_triad_omp : stream_triad;
   const timed::Samples stream = timed::run(config, [&] {
-    stream_triad(a.data(), b.data(), c.data(), roof.stream_n, scalar);
+    triad(a.get(), b.get(), c.get(), n, scalar);
     g_observed = a[0];
   });
   roof.stream_median_s = stream.median_s;
   roof.stream_bytes = static_cast<double>(k_stream_bytes_per_element) * static_cast<double>(roof.stream_n);
   if (stream.median_s > 0.0) {
     roof.stream_gbps = roof.stream_bytes / stream.median_s / 1e9;
+  }
+
+  // Read-only roof over b, which was first-touched with the same static split.
+  const auto read = parallel_stream ? stream_read_omp : stream_read;
+  const timed::Samples read_samples = timed::run(config, [&] { g_observed = read(b.get(), n); });
+  roof.read_median_s = read_samples.median_s;
+  if (read_samples.median_s > 0.0) {
+    roof.read_gbps = static_cast<double>(k_read_bytes_per_element) * static_cast<double>(n) /
+                     read_samples.median_s / 1e9;
   }
   return roof;
 }
