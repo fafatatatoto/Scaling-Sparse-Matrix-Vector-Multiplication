@@ -32,7 +32,8 @@ with --omp the triad runs on the OpenMP threads instead.
 Options:
   --omp                time the OpenMP kernel (schedule from OMP_SCHEDULE),
                        or with --machine, run the STREAM triad in parallel
-  --threads N          OpenMP thread count; overrides OMP_NUM_THREADS (needs --omp)
+  --omp-nnz            time the nnz-balanced OpenMP kernel (no schedule; M2 exercise)
+  --threads N          OpenMP thread count; overrides OMP_NUM_THREADS (needs --omp or --omp-nnz)
   --check              compare CSR against a triplet reference, then benchmark
   --csv                print a CSV header and one row on stdout
   --csv-out FILE       append one CSV row to FILE
@@ -84,6 +85,10 @@ struct RunInfo {
 };
 
 RunInfo run_info(spmv::Kernel kernel, const spmv::CsrMatrix& A) {
+  if (kernel == spmv::Kernel::omp_nnz) {
+    const int threads = spmv::omp_threads();
+    return {spmv::to_string(kernel), threads, "nnz", spmv::static_imbalance(A, threads)};
+  }
   if (kernel == spmv::Kernel::omp) {
     const int threads = spmv::omp_threads();
     return {spmv::to_string(kernel), threads, spmv::omp_schedule(), spmv::static_imbalance(A, threads)};
@@ -251,6 +256,8 @@ int run(int argc, char** argv) {
       csv = true;
     } else if (arg == "--omp") {
       config.kernel = spmv::Kernel::omp;
+    } else if (arg == "--omp-nnz") {
+      config.kernel = spmv::Kernel::omp_nnz;
     } else if (arg == "--threads") {
       threads = std::stoi(require_value(i, argc, argv, "--threads"));
       if (threads < 1) {
@@ -286,8 +293,11 @@ int run(int argc, char** argv) {
     usage(std::cerr);
     return 1;
   }
-  if (threads > 0 && config.kernel != spmv::Kernel::omp) {
-    throw std::runtime_error("--threads needs --omp");
+  if (threads > 0 && config.kernel == spmv::Kernel::serial) {
+    throw std::runtime_error("--threads needs --omp or --omp-nnz");
+  }
+  if (config.kernel == spmv::Kernel::omp_nnz && matrix_path.empty()) {
+    throw std::runtime_error("--omp-nnz applies to a matrix file");
   }
   if (config.kernel == spmv::Kernel::omp && dense_n >= 0) {
     throw std::runtime_error("--omp applies to a matrix file or --machine, not --dense");

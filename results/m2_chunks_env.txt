@@ -1,0 +1,11 @@
+date: 2026-12-16T18:39:49-05:00
+host: Linux 6.6.87.2-microsoft-standard-WSL2 x86_64
+cpu: 13th Gen Intel(R) Core(TM) i5-13420H
+nproc: 12
+threads: 4 6 8
+schedules: static dynamic,1 dynamic,16 dynamic,64 dynamic,256 dynamic,1024 guided
+repeats: 3
+kernels: omp
+OMP_PROC_BIND: unset
+OMP_PLACES: unset
+commit: 7c51fda (dirty)

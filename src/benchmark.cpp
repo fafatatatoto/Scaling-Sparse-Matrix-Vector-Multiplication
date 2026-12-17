@@ -50,6 +50,8 @@ const char* to_string(Kernel kernel) {
       return "serial";
     case Kernel::omp:
       return "omp";
+    case Kernel::omp_nnz:
+      return "omp_nnz";
   }
   return "unknown";
 }
@@ -112,7 +114,9 @@ BenchResult run_benchmark(const CsrMatrix& A, const BenchConfig& config) {
   const std::span<const double> x_span(x);
   const std::span<double> y_span(y);
 
-  const auto kernel = config.kernel == Kernel::omp ? csr_spmv_omp : csr_spmv;
+  const auto kernel = config.kernel == Kernel::omp       ? csr_spmv_omp
+                      : config.kernel == Kernel::omp_nnz ? csr_spmv_omp_nnz
+                                                         : csr_spmv;
   const timed::Samples samples = timed::run(config, [&] {
     kernel(A, x_span, y_span);
     if (!y.empty()) {

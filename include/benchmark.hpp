@@ -7,7 +7,7 @@
 
 namespace spmv {
 
-enum class Kernel { serial, omp };
+enum class Kernel { serial, omp, omp_nnz };
 
 const char* to_string(Kernel kernel);
 

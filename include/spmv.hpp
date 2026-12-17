@@ -17,4 +17,11 @@ void csr_spmv(const CsrMatrix& A, std::span<const double> x, std::span<double> y
 // Each row is summed in the same order as csr_spmv, so y matches it bit for bit.
 void csr_spmv_omp(const CsrMatrix& A, std::span<const double> x, std::span<double> y);
 
+// OpenMP CSR SpMV with an nnz-balanced partition: thread i of T gets one
+// contiguous block of rows holding about nnz / T nonzeros, chosen from row_ptr,
+// instead of about nrows / T rows. No OpenMP schedule is involved.
+// Same contract as csr_spmv, and y must match it bit for bit.
+// Milestone 2 exercise: the body is left to write (see docs/m2_exercises.md).
+void csr_spmv_omp_nnz(const CsrMatrix& A, std::span<const double> x, std::span<double> y);
+
 }  // namespace spmv

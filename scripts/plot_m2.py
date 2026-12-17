@@ -15,6 +15,13 @@ thread count up to T: more threads cannot shrink the memory system, so a dip
 belongs to the kernel, not the ceiling. See docs/methodology.md.
 results/table_m2.csv    one row per matrix
 
+Repeats: run_m2.sh runs every point REPEATS times. Rows with the same matrix,
+kernel, schedule and thread count are reduced to the run with the median
+GFLOP/s (upper median for an even count), so every column of the kept row
+comes from one real run. The min and max GFLOP/s of the group become error
+bars. Machine rows are reduced per thread count to the median read_gbps and
+the median stream_gbps.
+
 likely_limit in the table is a rule of thumb, not a measurement, checked in order:
   overhead    best speedup < 1: the matrix is too small to pay for the threads
   cache       best run exceeds READ by >= 20%: the working set is partly
@@ -36,7 +43,8 @@ CACHE_FRACTION = 1.2
 IMBALANCE_MIN = 1.2
 IMBALANCE_SLACK = 1.1
 
-COLORS = {"static": "#3d5a80", "dynamic": "#c44536", "guided": "#5b8e7d", "auto": "#8d6a9f"}
+COLORS = {"static": "#3d5a80", "dynamic": "#c44536", "guided": "#5b8e7d", "auto": "#8d6a9f",
+          "nnz-balanced": "#2a9d8f"}
 
 
 def read(path):
@@ -44,17 +52,38 @@ def read(path):
         return list(csv.DictReader(handle))
 
 
-def color_for(schedule):
+def median_row(group):
+    """The run with the median GFLOP/s, plus the group's min, max and count."""
+    ordered = sorted(group, key=lambda r: float(r["gflops"]))
+    row = dict(ordered[len(ordered) // 2])
+    row["_min"] = float(ordered[0]["gflops"])
+    row["_max"] = float(ordered[-1]["gflops"])
+    row["_count"] = len(ordered)
+    return row
+
+
+def median(values):
+    ordered = sorted(values)
+    return ordered[len(ordered) // 2]
+
+
+def color_for(schedule, index=None):
+    """Fixed colours for the two-schedule main run; a palette when there are more."""
+    if index is not None:
+        import matplotlib.pyplot as plt
+
+        return plt.get_cmap("tab10")(index % 10)
     return COLORS.get(schedule.split(",")[0], "#555555")
 
 
 def main() -> int:
-    if len(sys.argv) != 5:
+    if len(sys.argv) not in (5, 6):
         print(
-            "usage: plot_m2.py results/m2.csv results/machine_m2.csv plots/ results/table_m2.csv",
+            "usage: plot_m2.py results/m2.csv results/machine_m2.csv plots/ results/table_m2.csv [prefix]",
             file=sys.stderr,
         )
         return 2
+    prefix = sys.argv[5] if len(sys.argv) == 6 else "m2"
 
     rows = read(sys.argv[1])
     machine = read(sys.argv[2])
@@ -73,8 +102,13 @@ def main() -> int:
         print("matplotlib is not installed", file=sys.stderr)
         return 1
 
-    triad = {int(r["stream_threads"]): float(r["stream_gbps"]) for r in machine}
-    measured_read = {int(r["stream_threads"]): float(r["read_gbps"]) for r in machine}
+    by_threads = defaultdict(list)
+    for r in machine:
+        by_threads[int(r["stream_threads"])].append(r)
+    triad = {t: median([float(r["stream_gbps"]) for r in g]) for t, g in by_threads.items()}
+    measured_read = {t: median([float(r["read_gbps"]) for r in g]) for t, g in by_threads.items()}
+    read_min = {t: min(float(r["read_gbps"]) for r in g) for t, g in by_threads.items()}
+    read_max = {t: max(float(r["read_gbps"]) for r in g) for t, g in by_threads.items()}
     stream = {}  # read-only roof, running maximum over thread counts
     best_so_far = 0.0
     for t in sorted(measured_read):
@@ -85,14 +119,20 @@ def main() -> int:
     info = {}
     runs = defaultdict(lambda: defaultdict(dict))  # matrix -> schedule -> T -> row
     imbalance = defaultdict(dict)  # matrix -> T -> static_imbalance
+    groups = defaultdict(list)
     for r in rows:
+        groups[(r["matrix"], r["kernel"], r["schedule"], r["threads"])].append(r)
+    repeats = max(len(g) for g in groups.values())
+    for group in groups.values():
+        r = median_row(group)
         name = Path(r["matrix"]).stem
         if r["kernel"] == "serial":
             serial[name] = r
             info[name] = r
-        elif r["kernel"] == "omp":
+        elif r["kernel"] in ("omp", "omp_nnz"):
             t = int(r["threads"])
-            runs[name][r["schedule"]][t] = r
+            series = "nnz-balanced" if r["kernel"] == "omp_nnz" else r["schedule"]
+            runs[name][series][t] = r
             imbalance[name][t] = float(r["static_imbalance"])
 
     names = [n for n in serial if n in runs]
@@ -122,14 +162,21 @@ def main() -> int:
         ax.plot(imb_t, [t / imbalance[name][t] for t in imb_t], color="#3d5a80", linestyle="-.",
                 linewidth=1, label="imbalance (static)")
 
-        for schedule in sorted(runs[name]):
+        series = sorted(runs[name])
+        families = [s.split(",")[0] for s in series]
+        crowded = len(set(families)) < len(families)  # two series would share a colour
+        for series_index, schedule in enumerate(series):
             points = runs[name][schedule]
             ts = sorted(points)
-            ax.plot(ts, [float(points[t]["gflops"]) / base for t in ts], marker="o", markersize=3,
-                    color=color_for(schedule), label=schedule)
+            mid = [float(points[t]["gflops"]) / base for t in ts]
+            low = [m - points[t]["_min"] / base for m, t in zip(mid, ts)]
+            high = [points[t]["_max"] / base - m for m, t in zip(mid, ts)]
+            ax.errorbar(ts, mid, yerr=[low, high], marker="o", markersize=3, capsize=2, elinewidth=0.8,
+                        color=color_for(schedule, series_index if crowded else None), label=schedule)
 
         top = max(all_threads)
-        ax.set_xlim(0.8, top * 1.05)
+        ax.set_xlim(min(all_threads) - 0.5, top + 0.5)
+        ax.set_xticks(all_threads)
         ax.set_ylim(0, top * 1.1)
         ax.set_title(name, fontsize=10)
         ax.grid(True, linestyle=":", alpha=0.5)
@@ -140,11 +187,13 @@ def main() -> int:
     for index in range(len(names), nrows * cols):
         axes[index // cols][index % cols].axis("off")
     handles, labels = axes[0][0].get_legend_handles_labels()
-    fig.legend(handles, labels, loc="lower center", ncol=len(labels), frameon=False)
-    fig.suptitle("OpenMP row-parallel CSR: speedup and ceilings")
-    fig.tight_layout(rect=(0, 0.05, 1, 0.97))
+    legend_cols = min(len(labels), 6)
+    legend_rows = math.ceil(len(labels) / legend_cols)
+    fig.legend(handles, labels, loc="lower center", ncol=legend_cols, frameon=False)
+    fig.suptitle(f"OpenMP row-parallel CSR: speedup and ceilings (median of {repeats}, bars min-max)")
+    fig.tight_layout(rect=(0, 0.04 * legend_rows + 0.01, 1, 0.97))
     out_dir.mkdir(parents=True, exist_ok=True)
-    speedup_path = out_dir / "m2_speedup.png"
+    speedup_path = out_dir / f"{prefix}_speedup.png"
     fig.savefig(speedup_path, dpi=150)
     plt.close(fig)
     print(speedup_path)
@@ -154,8 +203,11 @@ def main() -> int:
     if stream_threads:
         ax.plot(stream_threads, [stream[t] for t in stream_threads], color="#1b1b1b", linewidth=2,
                 label="read roof (running max)")
-        ax.plot(stream_threads, [measured_read[t] for t in stream_threads], color="#1b1b1b",
-                linewidth=1, linestyle=":", marker="x", markersize=4, label="read, measured")
+        ax.errorbar(stream_threads, [measured_read[t] for t in stream_threads],
+                    yerr=[[measured_read[t] - read_min[t] for t in stream_threads],
+                          [read_max[t] - measured_read[t] for t in stream_threads]],
+                    color="#1b1b1b", linewidth=1, linestyle=":", marker="x", markersize=4, capsize=2,
+                    label="read, measured")
         ax.plot(stream_threads, [triad[t] for t in stream_threads], color="#888888", linewidth=1,
                 linestyle="--", label="STREAM triad")
     cmap = plt.get_cmap("tab10")
@@ -170,11 +222,11 @@ def main() -> int:
                 color=cmap(index % 10), label=name)
     ax.set_xlabel("threads")
     ax.set_ylabel("GB/s (model, x reused)")
-    ax.set_title("Achieved bandwidth, best schedule per thread count")
+    ax.set_title(f"Achieved bandwidth, best schedule per thread count (median of {repeats})")
     ax.grid(True, linestyle=":", alpha=0.5)
     ax.legend(frameon=False, fontsize=8, ncol=2)
     fig.tight_layout()
-    bandwidth_path = out_dir / "m2_bandwidth.png"
+    bandwidth_path = out_dir / f"{prefix}_bandwidth.png"
     fig.savefig(bandwidth_path, dpi=150)
     plt.close(fig)
     print(bandwidth_path)
@@ -183,7 +235,8 @@ def main() -> int:
     fields = [
         "matrix", "nnz", "working_set_mb", "serial_gflops", "best_speedup", "best_threads", "best_schedule",
         "best_pct_read_roof", "max_threads", "static_imbalance_at_max", "static_speedup_at_max",
-        "imbalance_ceiling_at_max", "dynamic_over_static_at_max", "likely_limit",
+        "imbalance_ceiling_at_max", "dynamic_over_static_at_max", "best_spread_pct", "repeats",
+        "likely_limit",
     ]
     table_path.parent.mkdir(parents=True, exist_ok=True)
     with open(table_path, "w", newline="") as handle:
@@ -236,6 +289,8 @@ def main() -> int:
                 "static_speedup_at_max": f"{static_speedup:.2f}",
                 "imbalance_ceiling_at_max": f"{ceiling:.2f}",
                 "dynamic_over_static_at_max": f"{dyn_over_static:.2f}",
+                "best_spread_pct": f"{100 * (best_row['_max'] - best_row['_min']) / float(best_row['gflops']):.0f}",
+                "repeats": best_row["_count"],
                 "likely_limit": limit,
             })
     print(table_path)

@@ -357,6 +357,41 @@ void test_omp_matches_serial() {
   omp_set_num_threads(saved_threads);
 }
 
+// Skips until the exercise kernel is written (it throws logic_error until then).
+void test_omp_nnz_matches_serial() {
+  const int saved_threads = omp_get_max_threads();
+  const char* fixtures[] = {"tiny.mtx", "tiny_symmetric.mtx", "tiny_skew.mtx", "tiny_pattern.mtx",
+                            "tiny_duplicates.mtx", "tiny_rectangular.mtx", "tiny_integer.mtx"};
+  for (const char* name : fixtures) {
+    const spmv::CsrMatrix matrix = load_fixture(name);
+    std::vector<double> x(static_cast<std::size_t>(matrix.ncols));
+    for (std::size_t j = 0; j < x.size(); ++j) {
+      x[j] = 1.0 + 0.25 * static_cast<double>(j % 17);
+    }
+    const std::vector<double> want = multiply(matrix, x);
+    // 8 and 13 threads exceed the row count of every fixture: some threads get no rows.
+    for (int threads : {1, 2, 3, 4, 8, 13}) {
+      omp_set_num_threads(threads);
+      std::vector<double> got(static_cast<std::size_t>(matrix.nrows), -1.0);
+      try {
+        spmv::csr_spmv_omp_nnz(matrix, x, got);
+      } catch (const std::logic_error& error) {
+        if (std::string(error.what()).find("not implemented") != std::string::npos) {
+          std::cout << "SKIP csr_spmv_omp_nnz: not implemented yet (M2 exercise C)\n";
+          omp_set_num_threads(saved_threads);
+          return;
+        }
+        throw;
+      }
+      if (got != want) {
+        fail(std::string("csr_spmv_omp_nnz differs from csr_spmv on ") + name + " with " +
+             std::to_string(threads) + " threads");
+      }
+    }
+  }
+  omp_set_num_threads(saved_threads);
+}
+
 void test_static_imbalance() {
   // tiny.mtx row lengths are 2, 1, 2, 1 (nnz 6).
   const spmv::CsrMatrix matrix = load_fixture("tiny.mtx");
@@ -434,6 +469,7 @@ int main() {
   test_omp_matches_serial();
   test_omp_schedule_string();
   test_static_imbalance();
+  test_omp_nnz_matches_serial();
   test_stream_triad_omp();
   test_stream_read();
 
