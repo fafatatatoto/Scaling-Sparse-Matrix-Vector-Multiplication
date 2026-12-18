@@ -83,10 +83,10 @@ Fortran `D` exponents (`2.5D+01`) are accepted.
 `--csv` writes this header. Plot scripts select columns by name.
 
 ```text
-matrix,nrows,ncols,stored_nnz,expanded_nnz,nnz,symmetry,field,median_s,min_s,max_s,gflops,bytes_x_reused,bytes_x_reloaded,gbps_x_reused,gbps_x_reloaded,ai_x_reused,ai_x_reloaded,unique_cols,samples,batch,kernel,threads,schedule,static_imbalance
+matrix,nrows,ncols,stored_nnz,expanded_nnz,nnz,symmetry,field,median_s,min_s,max_s,gflops,bytes_x_reused,bytes_x_reloaded,gbps_x_reused,gbps_x_reloaded,ai_x_reused,ai_x_reloaded,unique_cols,samples,batch,kernel,threads,schedule,static_imbalance,block,fill_ratio
 ```
 
-`kernel` is `serial`, `omp`, or `dense`. `threads` is the OpenMP thread count for `omp` and 1 otherwise. `schedule` is the `schedule(runtime)` setting in effect, such as `static` or `dynamic,64`, and `none` for serial and dense rows. `static_imbalance` is defined under [Load balance](#load-balance); it is 1 for serial and dense rows. Do not append rows to a CSV written before these three columns existed.
+`kernel` is `serial`, `omp`, or `dense`. `threads` is the OpenMP thread count for `omp` and 1 otherwise. `schedule` is the `schedule(runtime)` setting in effect, such as `static` or `dynamic,64`, and `none` for serial and dense rows. `static_imbalance` is defined under [Load balance](#load-balance); it is 1 for serial and dense rows. `kernel` is also `omp_nnz` (M2 exercise), `bcsr` or `bcsr_unrolled` (M3). `block` is `RxC` for the BCSR kernels and `csr` otherwise; `fill_ratio` is defined under [Register blocking](#register-blocking-bcsr) and is 1 for CSR rows. BCSR rows leave `static_imbalance` as `nan`: it describes CSR rows, not block rows. Do not append rows to a CSV written before these columns existed.
 
 ## Load balance
 
@@ -100,9 +100,35 @@ It counts nonzeros only, so it assumes every thread runs at the same speed. Stat
 
 The column is computed for every schedule, so on a `dynamic` row it still describes what static would have done.
 
+## Register blocking (BCSR)
+
+BCSR stores the matrix in aligned `r x c` blocks (layout in `include/bcsr.hpp`). A block is stored if it holds at least one CSR entry; its empty cells are stored as zeros.
+
+```
+nblocks     = number of stored blocks
+fill_ratio  = nblocks * r * c / nnz          (>= 1)
+```
+
+`block_stats` computes both from CSR alone, so `--fill` works before any BCSR code exists. Byte model, with `nb_rows = ceil(nrows / r)`:
+
+```
+values         8 * nblocks * r * c
+block_col      4 * nblocks
+block_row_ptr  8 * (nb_rows + 1)
+y             16 * nb_rows * r
+x reused       8 * c * (distinct block columns)
+x reloaded     8 * c * nblocks
+```
+
+Per real nonzero, ignoring `x`, `y` and the row pointers, CSR reads 12 bytes and BCSR reads `8 * fill_ratio + 4 / (r * c)`.
+
+GFLOP/s counts `2 * nnz` for BCSR as for CSR: multiplying fill zeros is not useful work. BCSR kernels take padded vectors (`x` of `nb_cols * c`, `y` of `nb_rows * r`), so they need no edge checks. Before timing, the benchmark checks the BCSR result against `csr_spmv` with the tolerance below and stops on a mismatch; the timed run uses `x = 1` on the real columns and 0 in the padding.
+
 ## Correctness tolerance
 
 `--check` fails when the maximum relative error against the triplet reference exceeds `1e-6`. The scale is `max(1, |y_ref|)`, so tiny rows are judged on an absolute tolerance of `1e-6`.
+
+BCSR kernels are compared with `csr_spmv` per row, failing when `|y - y_csr| > 1e-12 * (1 + sum_j |a_ij * x_j|)`. The scale is the sum of the absolute products, not `|y|`: a blocked or unrolled kernel may round in a different order (FMA contraction), and rows that cancel to near zero would fail on rounding noise under a `|y|` scale.
 
 ## Dense matvec
 

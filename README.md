@@ -15,8 +15,8 @@ Goals and milestones are in [docs/goals.md](docs/goals.md). The kernel, byte mod
 | Milestone | Question | State |
 | --- | --- | --- |
 | M1 serial CSR + roofline | Is SpMV memory-bound on this machine? | done |
-| M2 OpenMP row-parallel | Why does adding cores stop helping? | next |
-| M3 register blocking | Once bandwidth is saturated, does reading less data help? | planned |
+| M2 OpenMP row-parallel | Why does adding cores stop helping? | done |
+| M3 register blocking | Once bandwidth is saturated, does reading less data help? | next |
 | M4 MPI 1D row / 1D column / 2D | How much does each partitioning pay in communication? | planned |
 | M5 graph partitioning | Does reordering reduce off-block nonzeros and communication? | planned |
 

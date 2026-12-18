@@ -1,3 +1,4 @@
+#include "bcsr.hpp"
 #include "benchmark.hpp"
 #include "check.hpp"
 #include "dense.hpp"
@@ -6,6 +7,7 @@
 #include "traffic.hpp"
 
 #include <filesystem>
+#include <cmath>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
@@ -33,7 +35,12 @@ Options:
   --omp                time the OpenMP kernel (schedule from OMP_SCHEDULE),
                        or with --machine, run the STREAM triad in parallel
   --omp-nnz            time the nnz-balanced OpenMP kernel (no schedule; M2 exercise)
-  --threads N          OpenMP thread count; overrides OMP_NUM_THREADS (needs --omp or --omp-nnz)
+  --bcsr RxC           time the BCSR kernel with r-by-c blocks, e.g. --bcsr 2x2 (M3 exercise);
+                       its loop is schedule(runtime), so OMP_SCHEDULE and --threads apply
+  --unrolled           with --bcsr, use the compile-time unrolled kernel (M3 exercise C)
+  --fill               print block count and fill ratio for every unrolled block size, then exit
+                       (needs no BCSR code; with --csv-out, appends matrix,nnz,block,nblocks,fill_ratio)
+  --threads N          OpenMP thread count; overrides OMP_NUM_THREADS (needs --omp, --omp-nnz or --bcsr)
   --check              compare CSR against a triplet reference, then benchmark
   --csv                print a CSV header and one row on stdout
   --csv-out FILE       append one CSV row to FILE
@@ -73,7 +80,7 @@ const char* csv_header() {
          "median_s,min_s,max_s,gflops,"
          "bytes_x_reused,bytes_x_reloaded,gbps_x_reused,gbps_x_reloaded,"
          "ai_x_reused,ai_x_reloaded,unique_cols,samples,batch,"
-         "kernel,threads,schedule,static_imbalance";
+         "kernel,threads,schedule,static_imbalance,block,fill_ratio";
 }
 
 // How the kernel ran: which kernel, how many threads, which schedule.
@@ -82,9 +89,15 @@ struct RunInfo {
   int threads = 1;
   std::string schedule;
   double static_imbalance = 1.0;
+  std::string block = "csr";  // "RxC" for the bcsr kernels
 };
 
-RunInfo run_info(spmv::Kernel kernel, const spmv::CsrMatrix& A) {
+RunInfo run_info(spmv::Kernel kernel, const spmv::CsrMatrix& A, const spmv::BenchConfig& config) {
+  if (kernel == spmv::Kernel::bcsr || kernel == spmv::Kernel::bcsr_unrolled) {
+    // static_imbalance describes CSR rows, not block rows: left as nan.
+    return {spmv::to_string(kernel), spmv::omp_threads(), spmv::omp_schedule(), std::nan(""),
+            std::to_string(config.block_r) + "x" + std::to_string(config.block_c)};
+  }
   if (kernel == spmv::Kernel::omp_nnz) {
     const int threads = spmv::omp_threads();
     return {spmv::to_string(kernel), threads, "nnz", spmv::static_imbalance(A, threads)};
@@ -107,7 +120,8 @@ std::string csv_row_raw(const std::string& matrix, long long nrows, long long nc
       << result.bytes_x_reloaded << ',' << result.gbps_x_reused << ',' << result.gbps_x_reloaded << ','
       << result.ai_x_reused << ',' << result.ai_x_reloaded << ',' << result.unique_cols << ','
       << result.samples << ',' << result.batch << ',' << info.kernel << ',' << info.threads << ','
-      << csv_quote(info.schedule) << ',' << info.static_imbalance;
+      << csv_quote(info.schedule) << ',' << info.static_imbalance << ',' << info.block << ','
+      << result.fill_ratio;
   return out.str();
 }
 
@@ -162,6 +176,8 @@ void print_benchmark(const spmv::BenchResult& result, const RunInfo& info) {
   print_int("threads", info.threads);
   print_text("schedule", info.schedule);
   print_float("static_imbalance", info.static_imbalance);
+  print_text("block", info.block);
+  print_float("fill_ratio", result.fill_ratio);
   print_text("compiler", spmv::compiler_id());
   print_text("build", spmv::build_flags());
 }
@@ -214,7 +230,7 @@ int run_machine(bool csv, const std::string& csv_out, const spmv::BenchConfig& c
 int run_dense(int64_t n, bool csv, const std::string& csv_out, const spmv::BenchConfig& config) {
   const spmv::BenchResult result = spmv::run_dense_benchmark(n, config);
   const long long nn = n * n;
-  const RunInfo info{"dense", 1, "none", 1.0};
+  const RunInfo info{"dense", 1, "none", 1.0, "csr"};
   const std::string row = csv_row_raw("dense", n, n, nn, nn, nn, "dense", "real", result, info);
   if (csv) {
     std::cout << csv_header() << '\n' << row << '\n';
@@ -234,11 +250,43 @@ int run_dense(int64_t n, bool csv, const std::string& csv_out, const spmv::Bench
   return 0;
 }
 
+spmv::BlockSize parse_block(const std::string& text) {
+  const auto x = text.find('x');
+  if (x == std::string::npos) {
+    throw std::runtime_error("--bcsr wants RxC, e.g. 2x2");
+  }
+  const spmv::BlockSize size{std::stoi(text.substr(0, x)), std::stoi(text.substr(x + 1))};
+  if (size.r < 1 || size.c < 1) {
+    throw std::runtime_error("--bcsr block sizes must be >= 1");
+  }
+  return size;
+}
+
+int run_fill(const std::string& matrix_path, const spmv::CsrMatrix& A, const std::string& csv_out) {
+  std::cout << "block,nblocks,fill_ratio\n";
+  for (const spmv::BlockSize& size : spmv::unrolled_block_sizes()) {
+    const spmv::BlockStats stats = spmv::block_stats(A, size.r, size.c);
+    const std::string block = std::to_string(size.r) + "x" + std::to_string(size.c);
+    std::cout << block << ',' << stats.nblocks << ',' << std::fixed << std::setprecision(4) << stats.fill_ratio
+              << '\n';
+    if (!csv_out.empty()) {
+      std::ostringstream row;
+      row << csv_quote(matrix_path) << ',' << A.nnz << ',' << block << ',' << stats.nblocks << ','
+          << std::setprecision(16) << stats.fill_ratio;
+      write_csv_file(csv_out, "matrix,nnz,block,nblocks,fill_ratio", row.str());
+    }
+  }
+  return 0;
+}
+
 int run(int argc, char** argv) {
   std::string matrix_path;
   bool check = false;
   bool csv = false;
   bool machine = false;
+  bool fill = false;
+  bool unrolled = false;
+  bool bcsr = false;
   int dense_n = -1;
   int threads = 0;
   std::string csv_out;
@@ -258,6 +306,15 @@ int run(int argc, char** argv) {
       config.kernel = spmv::Kernel::omp;
     } else if (arg == "--omp-nnz") {
       config.kernel = spmv::Kernel::omp_nnz;
+    } else if (arg == "--bcsr") {
+      const spmv::BlockSize size = parse_block(require_value(i, argc, argv, "--bcsr"));
+      bcsr = true;
+      config.block_r = size.r;
+      config.block_c = size.c;
+    } else if (arg == "--unrolled") {
+      unrolled = true;
+    } else if (arg == "--fill") {
+      fill = true;
     } else if (arg == "--threads") {
       threads = std::stoi(require_value(i, argc, argv, "--threads"));
       if (threads < 1) {
@@ -293,8 +350,22 @@ int run(int argc, char** argv) {
     usage(std::cerr);
     return 1;
   }
+  if (bcsr) {
+    if (config.kernel != spmv::Kernel::serial) {
+      throw std::runtime_error("--bcsr cannot be combined with --omp or --omp-nnz");
+    }
+    if (matrix_path.empty()) {
+      throw std::runtime_error("--bcsr applies to a matrix file");
+    }
+    config.kernel = unrolled ? spmv::Kernel::bcsr_unrolled : spmv::Kernel::bcsr;
+  } else if (unrolled) {
+    throw std::runtime_error("--unrolled needs --bcsr");
+  }
+  if (fill && matrix_path.empty()) {
+    throw std::runtime_error("--fill applies to a matrix file");
+  }
   if (threads > 0 && config.kernel == spmv::Kernel::serial) {
-    throw std::runtime_error("--threads needs --omp or --omp-nnz");
+    throw std::runtime_error("--threads needs --omp, --omp-nnz or --bcsr");
   }
   if (config.kernel == spmv::Kernel::omp_nnz && matrix_path.empty()) {
     throw std::runtime_error("--omp-nnz applies to a matrix file");
@@ -314,6 +385,9 @@ int run(int argc, char** argv) {
 
   const spmv::MtxData mtx = spmv::read_matrix_market(matrix_path);
   const spmv::CsrMatrix matrix = spmv::to_csr(mtx);
+  if (fill) {
+    return run_fill(matrix_path, matrix, csv_out);
+  }
 
   if (check) {
     const spmv::SpmvCheck compared = spmv::check_csr_against_mtx(matrix, mtx);
@@ -330,7 +404,7 @@ int run(int argc, char** argv) {
   }
 
   const spmv::BenchResult result = spmv::run_benchmark(matrix, config);
-  const RunInfo info = run_info(config.kernel, matrix);
+  const RunInfo info = run_info(config.kernel, matrix, config);
   const std::string row = csv_row(matrix_path, mtx, matrix, result, info);
 
   if (csv) {

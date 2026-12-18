@@ -1,3 +1,4 @@
+#include "bcsr.hpp"
 #include "benchmark.hpp"
 #include "check.hpp"
 #include "dense.hpp"
@@ -449,6 +450,225 @@ void test_omp_schedule_string() {
   omp_set_schedule(saved_kind, saved_chunk);
 }
 
+void test_block_stats() {
+  // tiny.mtx, 0-based: (0,0) (0,1) (1,1) (2,0) (2,3) (3,3).
+  const spmv::CsrMatrix matrix = load_fixture("tiny.mtx");
+  const auto check = [&](int r, int c, int64_t nblocks) {
+    const spmv::BlockStats stats = spmv::block_stats(matrix, r, c);
+    if (stats.nblocks != nblocks) {
+      fail("block_stats tiny.mtx " + std::to_string(r) + "x" + std::to_string(c) + ": nblocks " +
+           std::to_string(stats.nblocks) + " want " + std::to_string(nblocks));
+    }
+    EXPECT_CLOSE(stats.fill_ratio, static_cast<double>(nblocks * r * c) / 6.0);
+  };
+  check(1, 1, 6);
+  check(1, 2, 5);  // rows: {bj0} {bj0} {bj0, bj1} {bj1}
+  check(2, 1, 4);  // block rows: {0, 1} {0, 3}
+  check(2, 2, 3);  // {bj0} {bj0, bj1}
+  check(3, 3, 3);  // rows 0-2 touch bj 0 and 1; row 3 touches bj 1
+
+  // 2x3 matrix, entries (0,0) (0,2) (1,1): one 3x3 block hangs over both edges.
+  const spmv::CsrMatrix rect = load_fixture("tiny_rectangular.mtx");
+  EXPECT(spmv::block_stats(rect, 3, 3).nblocks == 1);
+  EXPECT_CLOSE(spmv::block_stats(rect, 3, 3).fill_ratio, 3.0);
+
+  // Traffic: 2x2 on tiny.mtx has 3 blocks, nb_rows 2, all 2 block columns used.
+  const spmv::TrafficEstimate t = spmv::estimate_traffic_bcsr(matrix, 2, 2);
+  const double matrix_and_y = 8.0 * 12 + 4.0 * 3 + 8.0 * 3 + 16.0 * 4;
+  EXPECT_CLOSE(t.bytes_x_reused, matrix_and_y + 8.0 * 4);
+  EXPECT_CLOSE(t.bytes_x_reloaded, matrix_and_y + 8.0 * 3 * 2);
+}
+
+// Deterministic random CSR: nrows x ncols, each cell present with probability
+// about `density`. Sizes that are not multiples of 2, 3 or 4 test the edges.
+spmv::CsrMatrix random_csr(int64_t nrows, int64_t ncols, double density, uint64_t seed) {
+  spmv::CsrMatrix A;
+  A.nrows = nrows;
+  A.ncols = ncols;
+  A.row_ptr.push_back(0);
+  uint64_t state = seed;
+  const auto next = [&state] {
+    state = state * 6364136223846793005ULL + 1442695040888963407ULL;
+    return static_cast<double>(state >> 11) / 9007199254740992.0;
+  };
+  for (int64_t i = 0; i < nrows; ++i) {
+    for (int64_t j = 0; j < ncols; ++j) {
+      if (next() < density) {
+        A.col_idx.push_back(static_cast<int32_t>(j));
+        A.values.push_back(next() * 2.0 - 1.0);
+      }
+    }
+    A.row_ptr.push_back(static_cast<int64_t>(A.col_idx.size()));
+  }
+  A.nnz = static_cast<int64_t>(A.col_idx.size());
+  return A;
+}
+
+bool not_implemented(const std::logic_error& error) {
+  return std::string(error.what()).find("not implemented") != std::string::npos;
+}
+
+// Structure of csr_to_bcsr's output, checked against the CSR it came from.
+void check_bcsr_structure(const spmv::CsrMatrix& A, const spmv::BcsrMatrix& B, int r, int c,
+                          const std::string& label) {
+  const auto bad = [&](const std::string& what) { fail("csr_to_bcsr " + label + ": " + what); };
+  const int64_t nb_rows = (A.nrows + r - 1) / r;
+  const int64_t nb_cols = (A.ncols + c - 1) / c;
+  if (B.r != r || B.c != c || B.nrows != A.nrows || B.ncols != A.ncols || B.nnz != A.nnz) {
+    return bad("r, c, nrows, ncols or nnz not copied from the input");
+  }
+  if (B.nb_rows != nb_rows || B.nb_cols != nb_cols) {
+    return bad("nb_rows or nb_cols is not ceil(nrows / r), ceil(ncols / c)");
+  }
+  if (B.nblocks != spmv::block_stats(A, r, c).nblocks) {
+    return bad("nblocks " + std::to_string(B.nblocks) + " differs from block_stats");
+  }
+  if (B.block_row_ptr.size() != static_cast<std::size_t>(nb_rows + 1) || B.block_row_ptr.front() != 0 ||
+      B.block_row_ptr.back() != B.nblocks) {
+    return bad("block_row_ptr must have nb_rows + 1 entries, from 0 to nblocks");
+  }
+  if (B.block_col.size() != static_cast<std::size_t>(B.nblocks) ||
+      B.values.size() != static_cast<std::size_t>(B.nblocks * r * c)) {
+    return bad("block_col must have nblocks entries and values nblocks * r * c");
+  }
+  for (int64_t bi = 0; bi < nb_rows; ++bi) {
+    for (int64_t k = B.block_row_ptr[bi]; k < B.block_row_ptr[bi + 1]; ++k) {
+      if (B.block_col[k] < 0 || B.block_col[k] >= nb_cols) {
+        return bad("block_col out of range in block row " + std::to_string(bi));
+      }
+      if (k > B.block_row_ptr[bi] && B.block_col[k] <= B.block_col[k - 1]) {
+        return bad("block_col not strictly increasing in block row " + std::to_string(bi));
+      }
+    }
+  }
+  // Every CSR entry sits in its cell; every other cell is zero.
+  std::vector<char> used(B.values.size(), 0);
+  for (int64_t i = 0; i < A.nrows; ++i) {
+    const int64_t bi = i / r;
+    for (int64_t k = A.row_ptr[i]; k < A.row_ptr[i + 1]; ++k) {
+      const int32_t bj = A.col_idx[k] / c;
+      const auto begin = B.block_col.begin() + B.block_row_ptr[bi];
+      const auto end = B.block_col.begin() + B.block_row_ptr[bi + 1];
+      const auto it = std::lower_bound(begin, end, bj);
+      if (it == end || *it != bj) {
+        return bad("entry (" + std::to_string(i) + ", " + std::to_string(A.col_idx[k]) + ") has no block");
+      }
+      const auto cell = static_cast<std::size_t>((it - B.block_col.begin()) * r * c + (i % r) * c +
+                                                 A.col_idx[k] % c);
+      if (B.values[cell] != A.values[k]) {
+        return bad("entry (" + std::to_string(i) + ", " + std::to_string(A.col_idx[k]) +
+                   ") is not at values[k*r*c + i*c + j]");
+      }
+      used[cell] = 1;
+    }
+  }
+  for (std::size_t cell = 0; cell < B.values.size(); ++cell) {
+    if (used[cell] == 0 && B.values[cell] != 0.0) {
+      return bad("fill cell " + std::to_string(cell) + " is not zero");
+    }
+  }
+}
+
+// Exercises A, B, C. Each part prints SKIP until it is written.
+void test_bcsr() {
+  omp_sched_t saved_kind{};
+  int saved_chunk = 0;
+  omp_get_schedule(&saved_kind, &saved_chunk);
+  const int saved_threads = omp_get_max_threads();
+
+  std::vector<std::pair<std::string, spmv::CsrMatrix>> matrices;
+  for (const char* name : {"tiny.mtx", "tiny_symmetric.mtx", "tiny_skew.mtx", "tiny_pattern.mtx",
+                           "tiny_duplicates.mtx", "tiny_rectangular.mtx", "tiny_integer.mtx"}) {
+    matrices.emplace_back(name, load_fixture(name));
+  }
+  matrices.emplace_back("random 37x29", random_csr(37, 29, 0.15, 1));
+  matrices.emplace_back("random 50x50 dense", random_csr(50, 50, 0.9, 2));
+  matrices.emplace_back("random 13x1", random_csr(13, 1, 0.5, 3));
+  matrices.emplace_back("random 1x41", random_csr(1, 41, 0.3, 4));
+  matrices.emplace_back("random 23x23 empty", random_csr(23, 23, 0.0, 5));
+
+  bool convert_ok = true;
+  bool generic_ok = true;
+  bool unrolled_ok = true;
+  for (const auto& [name, A] : matrices) {
+    std::vector<double> x(static_cast<std::size_t>(A.ncols));
+    for (std::size_t j = 0; j < x.size(); ++j) {
+      x[j] = 1.0 + 0.25 * static_cast<double>(j % 17);
+    }
+    const std::vector<double> want = multiply(A, x);
+    // Error scale per row: sum |a_ij * x_j| (see run_bcsr_benchmark).
+    std::vector<double> row_scale(static_cast<std::size_t>(A.nrows), 1.0);
+    for (int64_t i = 0; i < A.nrows; ++i) {
+      for (int64_t e = A.row_ptr[i]; e < A.row_ptr[i + 1]; ++e) {
+        row_scale[static_cast<std::size_t>(i)] += std::abs(A.values[e] * x[static_cast<std::size_t>(A.col_idx[e])]);
+      }
+    }
+
+    for (const spmv::BlockSize& size : spmv::unrolled_block_sizes()) {
+      const std::string label = name + " " + std::to_string(size.r) + "x" + std::to_string(size.c);
+      if (!convert_ok) {
+        break;
+      }
+      spmv::BcsrMatrix B;
+      try {
+        B = spmv::csr_to_bcsr(A, size.r, size.c);
+      } catch (const std::logic_error& error) {
+        if (!not_implemented(error)) {
+          throw;
+        }
+        std::cout << "SKIP csr_to_bcsr and the BCSR kernels: not implemented yet (M3 exercise A)\n";
+        convert_ok = false;
+        break;
+      }
+      check_bcsr_structure(A, B, size.r, size.c, label);
+
+      // Padded x: real entries, then 7s that only ever meet fill zeros.
+      std::vector<double> xp(static_cast<std::size_t>(spmv::padded_x_size(B)), 7.0);
+      std::copy(x.begin(), x.end(), xp.begin());
+
+      const auto run = [&](auto kernel, bool& ok, const char* kernel_name, const char* exercise) {
+        const std::pair<omp_sched_t, int> schedules[] = {{omp_sched_static, 0}, {omp_sched_dynamic, 1}};
+        for (const auto& [kind, chunk] : schedules) {
+          omp_set_schedule(kind, chunk);
+          for (int threads : {1, 3, 8}) {
+            omp_set_num_threads(threads);
+            std::vector<double> got(static_cast<std::size_t>(spmv::padded_y_size(B)), -1.0);
+            try {
+              kernel(B, xp, got);
+            } catch (const std::logic_error& error) {
+              if (!not_implemented(error)) {
+                throw;
+              }
+              std::cout << "SKIP " << kernel_name << ": not implemented yet (M3 exercise " << exercise << ")\n";
+              ok = false;
+              return;
+            }
+            for (std::size_t i = 0; i < got.size(); ++i) {
+              const double expected = i < want.size() ? want[i] : 0.0;
+              const double scale = i < row_scale.size() ? row_scale[i] : 1.0;
+              if (!(std::abs(got[i] - expected) <= 1e-12 * scale)) {
+                fail(std::string(kernel_name) + " " + label + " with " + std::to_string(threads) +
+                     " threads: y[" + std::to_string(i) + "] = " + std::to_string(got[i]) + ", want " +
+                     std::to_string(expected) + (i < want.size() ? "" : " (padding row)"));
+                return;
+              }
+            }
+          }
+        }
+      };
+      if (generic_ok) {
+        run(spmv::bcsr_spmv, generic_ok, "bcsr_spmv", "B");
+      }
+      if (unrolled_ok) {
+        run(spmv::bcsr_spmv_unrolled, unrolled_ok, "bcsr_spmv_unrolled", "C");
+      }
+    }
+  }
+
+  omp_set_schedule(saved_kind, saved_chunk);
+  omp_set_num_threads(saved_threads);
+}
+
 }  // namespace
 
 int main() {
@@ -472,6 +692,8 @@ int main() {
   test_omp_nnz_matches_serial();
   test_stream_triad_omp();
   test_stream_read();
+  test_block_stats();
+  test_bcsr();
 
   if (g_failed != 0) {
     std::cerr << g_failed << " check(s) failed\n";

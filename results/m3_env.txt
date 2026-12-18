@@ -1,0 +1,8 @@
+date: 2026-12-17T19:34:27-05:00
+host: Linux 6.6.87.2-microsoft-standard-WSL2 x86_64
+cpu: 13th Gen Intel(R) Core(TM) i5-13420H
+threads: 1 6
+blocks: 1x1 1x2 2x1 2x2 3x3 4x4
+kernels: bcsr bcsr_unrolled
+repeats: 3
+commit: 072310a (dirty)

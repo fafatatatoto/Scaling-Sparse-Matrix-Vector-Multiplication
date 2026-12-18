@@ -1,5 +1,6 @@
 #include "benchmark.hpp"
 
+#include "bcsr.hpp"
 #include "dense.hpp"
 #include "spmv.hpp"
 #include "timed_loop.hpp"
@@ -10,6 +11,7 @@
 #include <omp.h>
 #include <span>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace spmv {
@@ -52,6 +54,10 @@ const char* to_string(Kernel kernel) {
       return "omp";
     case Kernel::omp_nnz:
       return "omp_nnz";
+    case Kernel::bcsr:
+      return "bcsr";
+    case Kernel::bcsr_unrolled:
+      return "bcsr_unrolled";
   }
   return "unknown";
 }
@@ -108,7 +114,70 @@ const char* compiler_id() {
 #endif
 }
 
+namespace {
+
+using BcsrKernel = void (*)(const BcsrMatrix&, std::span<const double>, std::span<double>);
+
+// Converts A, checks the chosen BCSR kernel against csr_spmv, then times it.
+BenchResult run_bcsr_benchmark(const CsrMatrix& A, const BenchConfig& config) {
+  const BcsrMatrix B = csr_to_bcsr(A, config.block_r, config.block_c);
+  const BlockStats stats = block_stats(A, config.block_r, config.block_c);
+  if (B.nblocks != stats.nblocks || B.r != config.block_r || B.c != config.block_c || B.nrows != A.nrows ||
+      B.ncols != A.ncols) {
+    throw std::runtime_error("csr_to_bcsr: shape or block count does not match block_stats");
+  }
+  const BcsrKernel kernel = config.kernel == Kernel::bcsr_unrolled ? bcsr_spmv_unrolled : bcsr_spmv;
+
+  // Check with an x that tells columns apart; padding entries are nonzero on
+  // purpose: fill cells hold 0, so they must not change y.
+  std::vector<double> x(static_cast<std::size_t>(padded_x_size(B)), 7.0);
+  std::vector<double> y(static_cast<std::size_t>(padded_y_size(B)), -1.0);
+  std::vector<double> want(static_cast<std::size_t>(A.nrows), 0.0);
+  for (int64_t j = 0; j < A.ncols; ++j) {
+    x[static_cast<std::size_t>(j)] = 1.0 + 0.25 * static_cast<double>(j % 17);
+  }
+  csr_spmv(A, std::span<const double>(x.data(), static_cast<std::size_t>(A.ncols)), want);
+  kernel(B, x, y);
+  // Tolerance scales with sum |a_ij * x_j|, not |y_i|: a kernel may round in a
+  // different order (FMA contraction, unrolling), and rows that cancel to
+  // near zero would otherwise fail on rounding noise.
+  for (int64_t i = 0; i < A.nrows; ++i) {
+    const auto k = static_cast<std::size_t>(i);
+    double scale = 1.0;
+    for (int64_t e = A.row_ptr[i]; e < A.row_ptr[i + 1]; ++e) {
+      scale += std::abs(A.values[e] * x[static_cast<std::size_t>(A.col_idx[e])]);
+    }
+    if (!(std::abs(y[k] - want[k]) <= 1e-12 * scale)) {
+      throw std::runtime_error("BCSR result differs from csr_spmv at row " + std::to_string(i));
+    }
+  }
+
+  // Timed run: x = 1 on the real columns, as for CSR.
+  std::fill(x.begin(), x.end(), 0.0);
+  std::fill(x.begin(), x.begin() + A.ncols, 1.0);
+  const std::span<const double> x_span(x);
+  const std::span<double> y_span(y);
+  const timed::Samples samples = timed::run(config, [&] {
+    kernel(B, x_span, y_span);
+    if (!y.empty()) {
+      g_observed = y[0];
+    }
+  });
+
+  const TrafficEstimate traffic = estimate_traffic_bcsr(A, config.block_r, config.block_c);
+  BenchResult result;
+  fill_result(result, samples, 2.0 * static_cast<double>(A.nnz), traffic.bytes_x_reused,
+              traffic.bytes_x_reloaded, traffic.unique_cols);
+  result.fill_ratio = stats.fill_ratio;
+  return result;
+}
+
+}  // namespace
+
 BenchResult run_benchmark(const CsrMatrix& A, const BenchConfig& config) {
+  if (config.kernel == Kernel::bcsr || config.kernel == Kernel::bcsr_unrolled) {
+    return run_bcsr_benchmark(A, config);
+  }
   std::vector<double> x(static_cast<std::size_t>(A.ncols), 1.0);
   std::vector<double> y(static_cast<std::size_t>(A.nrows), 0.0);
   const std::span<const double> x_span(x);

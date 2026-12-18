@@ -42,6 +42,8 @@ add_library(spmv_core
   src/traffic.cpp
   src/check.cpp
   src/benchmark.cpp
+  src/bcsr.cpp
+  src/bcsr_stats.cpp
 )
 target_include_directories(spmv_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(spmv_core PUBLIC OpenMP::OpenMP_CXX)
