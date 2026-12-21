@@ -44,6 +44,7 @@ add_library(spmv_core
   src/benchmark.cpp
   src/bcsr.cpp
   src/bcsr_stats.cpp
+  src/dist.cpp
 )
 target_include_directories(spmv_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(spmv_core PUBLIC OpenMP::OpenMP_CXX)
@@ -65,3 +66,31 @@ target_include_directories(test_correctness PRIVATE ${CMAKE_BINARY_DIR}/generate
 add_test(NAME correctness COMMAND test_correctness)
 
 set_target_properties(spmv_core spmv test_correctness PROPERTIES INTERPROCEDURAL_OPTIMIZATION OFF)
+
+# M4: MPI. Built only when an MPI implementation is found.
+find_package(MPI COMPONENTS CXX)
+if(MPI_CXX_FOUND)
+  add_library(spmv_mpi_core src/mpi_dispatch.cpp src/mpi_spmv.cpp)
+  target_link_libraries(spmv_mpi_core PUBLIC spmv_core MPI::MPI_CXX)
+  spmv_warnings(spmv_mpi_core)
+  spmv_optimize(spmv_mpi_core)
+
+  add_executable(spmv_mpi src/mpi_main.cpp)
+  target_link_libraries(spmv_mpi PRIVATE spmv_mpi_core)
+  spmv_warnings(spmv_mpi)
+  spmv_optimize(spmv_mpi)
+  target_link_options(spmv_mpi PRIVATE -fno-lto)
+
+  add_executable(test_mpi tests/test_mpi.cpp)
+  target_link_libraries(test_mpi PRIVATE spmv_mpi_core)
+  target_include_directories(test_mpi PRIVATE ${CMAKE_BINARY_DIR}/generated)
+  spmv_warnings(test_mpi)
+  foreach(np 1 2 3 4)
+    add_test(NAME mpi_np${np}
+             COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} ${np} --oversubscribe
+                     ${MPIEXEC_PREFLAGS} $<TARGET_FILE:test_mpi> ${MPIEXEC_POSTFLAGS})
+  endforeach()
+  set_target_properties(spmv_mpi_core spmv_mpi test_mpi PROPERTIES INTERPROCEDURAL_OPTIMIZATION OFF)
+else()
+  message(STATUS "MPI not found: spmv_mpi and test_mpi are not built (M4)")
+endif()

@@ -166,3 +166,11 @@ Machine CSV header:
 ```text
 cpu,llc_bytes,peak_isa,peak_gflops,stream_gbps,stream_n,stream_bytes,peak_median_s,stream_median_s,stream_threads,read_gbps,read_median_s
 ```
+
+## MPI (M4)
+
+`spmv_mpi` runs one scheme under `mpirun`, one thread per rank. Every rank reads the matrix file and keeps its block (`extract_block`). Vector pieces follow `block_range`, the same split as `schedule(static)`; the ownership table is in `include/mpi_spmv.hpp`. Before timing, the gathered `y` is checked against `csr_spmv` with the BCSR tolerance.
+
+A sample is a batch of steps between two barriers. `time_s` is the batch wall time over the batch size, maximum over ranks. `compute_s` and `comm_s` are the per-step sums of the `timed()` sections, each the maximum over ranks, so they need not add up to `time_s`. `comm_s` includes waiting in a collective for slower ranks. The reported sample is the median by `time_s`. `local_nnz_imbalance` is max local nnz / (nnz / ranks).
+
+CSV columns: `matrix,nrows,ncols,nnz,scheme,ranks,grid,iters,samples,time_s,compute_s,comm_s,gflops,max_local_nnz,local_nnz_imbalance`.

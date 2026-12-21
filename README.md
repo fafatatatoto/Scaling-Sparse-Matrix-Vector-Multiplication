@@ -16,8 +16,8 @@ Goals and milestones are in [docs/goals.md](docs/goals.md). The kernel, byte mod
 | --- | --- | --- |
 | M1 serial CSR + roofline | Is SpMV memory-bound on this machine? | done |
 | M2 OpenMP row-parallel | Why does adding cores stop helping? | done |
-| M3 register blocking | Once bandwidth is saturated, does reading less data help? | next |
-| M4 MPI 1D row / 1D column / 2D | How much does each partitioning pay in communication? | planned |
+| M3 register blocking | Once bandwidth is saturated, does reading less data help? | done |
+| M4 MPI 1D row / 1D column / 2D | How much does each partitioning pay in communication? | next |
 | M5 graph partitioning | Does reordering reduce off-block nonzeros and communication? | planned |
 
 ## Build
@@ -30,6 +30,8 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j
 ctest --test-dir build --output-on-failure
 ```
+
+M4 needs MPI (`sudo apt install openmpi-bin libopenmpi-dev`). Without it, `spmv_mpi` and `test_mpi` are skipped and the rest still builds.
 
 Performance numbers come from Release only (`-O3 -march=native`, no `-ffast-math`, no LTO).
 

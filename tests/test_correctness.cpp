@@ -2,6 +2,7 @@
 #include "benchmark.hpp"
 #include "check.hpp"
 #include "dense.hpp"
+#include "dist.hpp"
 #include "mm_io.hpp"
 #include "source_dir.hpp"
 #include "spmv.hpp"
@@ -669,6 +670,47 @@ void test_bcsr() {
   omp_set_num_threads(saved_threads);
 }
 
+void test_dist_helpers() {
+  // block_range: 10 items in 3 pieces -> 4, 3, 3; pieces tile [0, n).
+  EXPECT(spmv::block_range(10, 3, 0).begin == 0 && spmv::block_range(10, 3, 0).end == 4);
+  EXPECT(spmv::block_range(10, 3, 1).begin == 4 && spmv::block_range(10, 3, 1).end == 7);
+  EXPECT(spmv::block_range(10, 3, 2).begin == 7 && spmv::block_range(10, 3, 2).end == 10);
+  EXPECT(spmv::block_range(2, 4, 3).size() == 0);  // more pieces than items
+  for (int parts : {1, 2, 3, 7}) {
+    int64_t next = 0;
+    for (int i = 0; i < parts; ++i) {
+      const spmv::Range r = spmv::block_range(5, parts, i);
+      EXPECT(r.begin == next);
+      next = r.end;
+    }
+    EXPECT(next == 5);
+  }
+
+  // grid_shape: pr <= pc, as square as possible.
+  EXPECT(spmv::grid_shape(1).pr == 1 && spmv::grid_shape(1).pc == 1);
+  EXPECT(spmv::grid_shape(2).pr == 1 && spmv::grid_shape(2).pc == 2);
+  EXPECT(spmv::grid_shape(4).pr == 2 && spmv::grid_shape(4).pc == 2);
+  EXPECT(spmv::grid_shape(6).pr == 2 && spmv::grid_shape(6).pc == 3);
+  EXPECT(spmv::grid_shape(8).pr == 2 && spmv::grid_shape(8).pc == 4);
+  EXPECT(spmv::grid_shape(9).pr == 3 && spmv::grid_shape(9).pc == 3);
+
+  // extract_block on tiny.mtx (0-based): (0,0)=1 (0,1)=2 (1,1)=3 (2,0)=4 (2,3)=5 (3,3)=6.
+  const spmv::CsrMatrix A = load_fixture("tiny.mtx");
+  const spmv::CsrMatrix B = spmv::extract_block(A, {2, 4}, {2, 4});  // rows 2-3, cols 2-3
+  EXPECT(B.nrows == 2 && B.ncols == 2 && B.nnz == 2);
+  EXPECT((B.row_ptr == std::vector<int64_t>{0, 1, 2}));
+  EXPECT((B.col_idx == std::vector<int32_t>{1, 1}));  // column 3 -> local 1
+  EXPECT((B.values == std::vector<double>{5.0, 6.0}));
+  // The four quadrants hold every entry once.
+  int64_t total = 0;
+  for (spmv::Range rows : {spmv::Range{0, 2}, spmv::Range{2, 4}}) {
+    for (spmv::Range cols : {spmv::Range{0, 2}, spmv::Range{2, 4}}) {
+      total += spmv::extract_block(A, rows, cols).nnz;
+    }
+  }
+  EXPECT(total == A.nnz);
+}
+
 }  // namespace
 
 int main() {
@@ -693,6 +735,7 @@ int main() {
   test_stream_triad_omp();
   test_stream_read();
   test_block_stats();
+  test_dist_helpers();
   test_bcsr();
 
   if (g_failed != 0) {

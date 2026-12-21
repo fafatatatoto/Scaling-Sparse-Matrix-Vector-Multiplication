@@ -1,0 +1,8 @@
+date: 2026-12-20T21:55:58-05:00
+host: Linux 6.6.87.2-microsoft-standard-WSL2 x86_64
+cpu: 13th Gen Intel(R) Core(TM) i5-13420H
+mpi: mpirun (Open MPI) 4.1.6
+ranks: 1 2 4 6 8
+schemes: row col 2d
+repeats: 3
+commit: 0cfb3e6 (dirty)
