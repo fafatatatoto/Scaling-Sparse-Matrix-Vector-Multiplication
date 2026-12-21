@@ -8,6 +8,7 @@
 #   RANKS="1 2 4 6 8"      (default; 2d uses grid_shape: 1x1 1x2 2x2 2x3 2x4)
 #   SCHEMES="row col 2d"   (default; drop one you have not written)
 #   REPEATS=3              whole passes over the sweep
+#   MPIRUN="mpirun --use-hwthread-cpus"  launcher prefix (default)
 #   TAG=x                  outputs results/m4_x.csv, plots/m4_x_*.png, ...
 #
 # Every rank runs one thread (OMP_NUM_THREADS=1). Ranks are placed by Open
@@ -16,8 +17,9 @@ set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "${root}"
+build=${BUILD_DIR:-"${root}/build"}  # directory holding the binaries
 
-if [[ ! -x "${root}/build/spmv_mpi" ]]; then
+if [[ ! -x "${build}/spmv_mpi" ]]; then
   echo "build first (needs MPI): cmake -S . -B build && cmake --build build -j" >&2
   exit 1
 fi
@@ -25,6 +27,7 @@ fi
 ranks_list=${RANKS:-"1 2 4 6 8"}
 schemes=${SCHEMES:-"row col 2d"}
 repeats=${REPEATS:-3}
+read -r -a mpirun_cmd <<< "${MPIRUN:-mpirun --use-hwthread-cpus}"
 tag=${TAG:+_${TAG}}
 
 bash "${root}/scripts/download_matrices.sh"
@@ -39,6 +42,7 @@ rm -f "${m4}" "${table}" "${env_file}"
   echo "host: $(uname -srm)"
   echo "cpu: $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2- | sed 's/^ *//')"
   echo "mpi: $(mpirun --version 2>&1 | head -1)"
+  echo "launcher: ${mpirun_cmd[*]}"
   echo "ranks: ${ranks_list}"
   echo "schemes: ${schemes}"
   echo "repeats: ${repeats}"
@@ -56,11 +60,13 @@ for (( rep = 1; rep <= repeats; ++rep )); do
     for s in ${schemes}; do
       for p in ${ranks_list}; do
         echo "[${rep}/${repeats}] ${name} ${s} ${p} ranks"
-        mpirun --use-hwthread-cpus -np "${p}" "${root}/build/spmv_mpi" "${matrix}" --scheme "${s}" \
+        "${mpirun_cmd[@]}" -np "${p}" "${build}/spmv_mpi" "${matrix}" --scheme "${s}" \
           --csv-out "${m4}" < /dev/null > /dev/null  # mpirun would eat the matrix list on stdin
       done
     done
   done < "${root}/scripts/matrices.txt"
 done
 
-python3 "${root}/scripts/plot_m4.py" "${m4}" "${root}/plots" "${table}" "m4${tag}"
+# Plotting needs matplotlib; on a cluster without it, keep the CSVs and plot elsewhere.
+python3 "${root}/scripts/plot_m4.py" "${m4}" "${root}/plots" "${table}" "m4${tag}" ||
+  echo "plotting failed; the data is in results/" >&2

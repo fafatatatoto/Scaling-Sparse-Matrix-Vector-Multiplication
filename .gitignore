@@ -16,4 +16,4 @@ docs/m*_exercises.md
 # partial local runs and archives copied from the cluster
 results/m5_env.txt
 plots/m5_local*
-m5_pace.tgz
+*.tgz

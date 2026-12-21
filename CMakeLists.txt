@@ -16,8 +16,11 @@ endif()
 # Performance numbers are only comparable in Release.
 # LTO stays off: the timed loop must not see the SpMV body, or the
 # compiler can delete repeated iterations.
+# Off on clusters: GCC 12 reports a false -Wrestrict inside std::string.
+option(SPMV_WERROR "Treat compiler warnings as errors" ON)
+
 function(spmv_warnings target)
-  target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Werror -fno-lto)
+  target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic $<$<BOOL:${SPMV_WERROR}>:-Werror> -fno-lto)
 endfunction()
 
 function(spmv_optimize target)

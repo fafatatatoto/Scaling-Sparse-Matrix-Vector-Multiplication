@@ -20,25 +20,10 @@
 set -euo pipefail
 
 cd "${SLURM_SUBMIT_DIR}"
-mkdir -p logs
-source scripts/pace/env.sh
-
-{
-  echo "slurm job: ${SLURM_JOB_ID} on $(hostname)"
-  echo "tasks: ${SLURM_NTASKS}"
-  lscpu | grep -E 'Model name|^CPU\(s\)|Thread|Socket|NUMA node\(s\)'
-} | tee "logs/m5-${SLURM_JOB_ID}-node.txt"
-
-# Build here, not on the login node: -march=native must match this node's CPU.
-export BUILD_DIR="${PWD}/build-pace/${SLURM_JOB_ID}"
-cmake -S . -B "${BUILD_DIR}" -DCMAKE_BUILD_TYPE=Release
-cmake --build "${BUILD_DIR}" -j "${SLURM_NTASKS}"
-"${BUILD_DIR}/test_correctness"
-mpirun -np 4 "${BUILD_DIR}/test_mpi"
+source scripts/pace/job.sh
 
 # Every rank reads the whole matrix, so memory grows with the rank count.
-# One rank per core, pinned; ranks = 1 is the single-node x-reuse run.
-export MPIRUN="${MPIRUN:-mpirun --bind-to core --map-by core}"
+# ranks = 1 is the single-node x-reuse run.
 export RANKS="${RANKS:-1 2 4 8 16}"
 export TAG="${TAG:-pace}"
 bash scripts/run_m5.sh

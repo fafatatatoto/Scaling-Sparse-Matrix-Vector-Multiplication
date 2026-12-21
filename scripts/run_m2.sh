@@ -26,8 +26,9 @@ set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "${root}"
+build=${BUILD_DIR:-"${root}/build"}  # directory holding the binaries
 
-if [[ ! -x "${root}/build/spmv" ]]; then
+if [[ ! -x "${build}/spmv" ]]; then
   echo "build the Release binary first: cmake --build build -j" >&2
   exit 1
 fi
@@ -74,7 +75,7 @@ cat "${env_file}"
 for (( rep = 1; rep <= repeats; ++rep )); do
   for t in ${threads_list}; do
     echo "[${rep}/${repeats}] stream ${t} threads"
-    "${root}/build/spmv" --machine --omp --threads "${t}" --csv-out "${machine}" > /dev/null
+    "${build}/spmv" --machine --omp --threads "${t}" --csv-out "${machine}" > /dev/null
   done
 
   while read -r group name rest; do
@@ -83,21 +84,21 @@ for (( rep = 1; rep <= repeats; ++rep )); do
     fi
     matrix="${root}/data/${name}.mtx"
     echo "[${rep}/${repeats}] spmv ${name} serial"
-    "${root}/build/spmv" "${matrix}" --csv-out "${m2}" > /dev/null
+    "${build}/spmv" "${matrix}" --csv-out "${m2}" > /dev/null
     for k in ${kernels}; do
       case "${k}" in
         omp)
           for s in ${schedules}; do
             for t in ${threads_list}; do
               echo "[${rep}/${repeats}] spmv ${name} ${s} ${t} threads"
-              OMP_SCHEDULE="${s}" "${root}/build/spmv" "${matrix}" --omp --threads "${t}" --csv-out "${m2}" > /dev/null
+              OMP_SCHEDULE="${s}" "${build}/spmv" "${matrix}" --omp --threads "${t}" --csv-out "${m2}" > /dev/null
             done
           done
           ;;
         omp_nnz)
           for t in ${threads_list}; do
             echo "[${rep}/${repeats}] spmv ${name} nnz-balanced ${t} threads"
-            "${root}/build/spmv" "${matrix}" --omp-nnz --threads "${t}" --csv-out "${m2}" > /dev/null
+            "${build}/spmv" "${matrix}" --omp-nnz --threads "${t}" --csv-out "${m2}" > /dev/null
           done
           ;;
         *)
@@ -109,4 +110,6 @@ for (( rep = 1; rep <= repeats; ++rep )); do
   done < "${root}/scripts/matrices.txt"
 done
 
-python3 "${root}/scripts/plot_m2.py" "${m2}" "${machine}" "${root}/plots" "${table}" "m2${tag}"
+# Plotting needs matplotlib; on a cluster without it, keep the CSVs and plot elsewhere.
+python3 "${root}/scripts/plot_m2.py" "${m2}" "${machine}" "${root}/plots" "${table}" "m2${tag}" ||
+  echo "plotting failed; the data is in results/" >&2

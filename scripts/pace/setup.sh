@@ -13,7 +13,7 @@ MATRICES="${root}/scripts/matrices_large.txt" bash "${root}/scripts/download_mat
 
 # A build from another machine (-march=native, other paths) must not be reused.
 rm -rf "${root}/build"
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DSPMV_WERROR=OFF
 cmake --build build -j 8
 ./build/test_correctness
 

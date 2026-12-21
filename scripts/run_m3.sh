@@ -19,8 +19,9 @@ set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "${root}"
+build=${BUILD_DIR:-"${root}/build"}  # directory holding the binaries
 
-if [[ ! -x "${root}/build/spmv" ]]; then
+if [[ ! -x "${build}/spmv" ]]; then
   echo "build the Release binary first: cmake --build build -j" >&2
   exit 1
 fi
@@ -61,20 +62,20 @@ while read -r group name rest; do
 done < "${root}/scripts/matrices.txt"
 
 for name in "${matrices[@]}"; do
-  "${root}/build/spmv" "${root}/data/${name}.mtx" --fill --csv-out "${fill}" > /dev/null
+  "${build}/spmv" "${root}/data/${name}.mtx" --fill --csv-out "${fill}" > /dev/null
 done
 
 export OMP_SCHEDULE=static
 for (( rep = 1; rep <= repeats; ++rep )); do
   for t in ${threads_list}; do
     echo "[${rep}/${repeats}] stream ${t} threads"
-    "${root}/build/spmv" --machine --omp --threads "${t}" --csv-out "${machine}" > /dev/null
+    "${build}/spmv" --machine --omp --threads "${t}" --csv-out "${machine}" > /dev/null
   done
   for name in "${matrices[@]}"; do
     matrix="${root}/data/${name}.mtx"
     for t in ${threads_list}; do
       echo "[${rep}/${repeats}] ${name} csr ${t} threads"
-      "${root}/build/spmv" "${matrix}" --omp --threads "${t}" --csv-out "${m3}" > /dev/null
+      "${build}/spmv" "${matrix}" --omp --threads "${t}" --csv-out "${m3}" > /dev/null
       for k in ${kernels}; do
         case "${k}" in
           bcsr) extra=() ;;
@@ -86,11 +87,13 @@ for (( rep = 1; rep <= repeats; ++rep )); do
         esac
         for b in ${blocks}; do
           echo "[${rep}/${repeats}] ${name} ${k} ${b} ${t} threads"
-          "${root}/build/spmv" "${matrix}" --bcsr "${b}" "${extra[@]}" --threads "${t}" --csv-out "${m3}" > /dev/null
+          "${build}/spmv" "${matrix}" --bcsr "${b}" "${extra[@]}" --threads "${t}" --csv-out "${m3}" > /dev/null
         done
       done
     done
   done
 done
 
-python3 "${root}/scripts/plot_m3.py" "${m3}" "${machine}" "${root}/plots" "${table}" "m3${tag}"
+# Plotting needs matplotlib; on a cluster without it, keep the CSVs and plot elsewhere.
+python3 "${root}/scripts/plot_m3.py" "${m3}" "${machine}" "${root}/plots" "${table}" "m3${tag}" ||
+  echo "plotting failed; the data is in results/" >&2
