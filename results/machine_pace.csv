@@ -1,0 +1,2 @@
+cpu,llc_bytes,peak_isa,peak_gflops,stream_gbps,stream_n,stream_bytes,peak_median_s,stream_median_s,stream_threads,read_gbps,read_median_s
+"AMD EPYC 7513 32-Core Processor",33554432,avx2-fma,5.7498225988839124e+01,1.3201152499202824e+01,16777216,4.0265318400000000e+08,7.2946667968750003e-05,3.0501365999999999e-02,1,2.0252830891054391e+01,6.6271094999999997e-03

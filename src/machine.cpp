@@ -6,7 +6,9 @@
 
 #include <algorithm>
 #include <cctype>
+#include <filesystem>
 #include <fstream>
+#include <map>
 #include <memory>
 #include <omp.h>
 #include <optional>
@@ -64,30 +66,60 @@ int64_t parse_cache_size(const std::string& text) {
   return static_cast<int64_t>(value) * scale;
 }
 
-std::optional<int64_t> read_cache_index(int index) {
-  const std::string path =
-      "/sys/devices/system/cpu/cpu0/cache/index" + std::to_string(index) + "/size";
+std::string read_word(const std::filesystem::path& path) {
   std::ifstream in(path);
   std::string text;
-  if (!(in >> text)) {
-    return std::nullopt;
-  }
-  return parse_cache_size(text);
+  in >> text;
+  return text;
 }
 
+}  // namespace
+
+std::optional<int64_t> total_cache_bytes(int index, const std::string& cpu_root) {
+  namespace fs = std::filesystem;
+  std::map<std::string, int64_t> instances;
+  std::error_code ec;
+  for (const auto& entry : fs::directory_iterator(cpu_root, ec)) {
+    const std::string name = entry.path().filename().string();
+    if (name.size() < 4 || name.compare(0, 3, "cpu") != 0 ||
+        !std::all_of(name.begin() + 3, name.end(), [](unsigned char ch) { return std::isdigit(ch); })) {
+      continue;
+    }
+    const fs::path dir = entry.path() / "cache" / ("index" + std::to_string(index));
+    const std::string size = read_word(dir / "size");
+    const std::string shared = read_word(dir / "shared_cpu_list");
+    if (size.empty() || shared.empty()) {
+      continue;
+    }
+    instances[shared] = parse_cache_size(size);
+  }
+  if (instances.empty()) {
+    return std::nullopt;
+  }
+  int64_t total = 0;
+  for (const auto& [cpus, bytes] : instances) {
+    total += bytes;
+  }
+  return total;
+}
+
+namespace {
+
 int64_t llc_bytes() {
-  if (const auto llc = read_cache_index(3)) {
+  if (const auto llc = total_cache_bytes(3, "/sys/devices/system/cpu")) {
     return *llc;
   }
-  if (const auto l2 = read_cache_index(2)) {
+  if (const auto l2 = total_cache_bytes(2, "/sys/devices/system/cpu")) {
     return *l2;
   }
   return 8LL * 1024 * 1024;
 }
 
+// Each array is at least four times the total last-level cache, so the
+// stream runs from DRAM even when every core's cache is in use.
 int64_t stream_length(int64_t cache_bytes) {
   int64_t per_array = std::max(cache_bytes * 4, int64_t{32} << 20);
-  constexpr int64_t k_cap = int64_t{256} << 20;
+  constexpr int64_t k_cap = int64_t{1} << 30;
   if (per_array > k_cap) {
     per_array = k_cap;
   }

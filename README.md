@@ -48,7 +48,49 @@ Hierarchical clustering from [2], which groups rows with similar nonzero pattern
 
 ## Results
 
-The experiments are running on Georgia Tech's PACE cluster. Results will be added here.
+All results come from one node of Georgia Tech's PACE ICE cluster: two AMD EPYC 7513 processors with 64 cores in total, 8 NUMA domains, and 256 MiB of L3 cache split into eight 32 MiB slices. Each configuration ran 3 times, and the repeats differ by less than 1%. The CSV files are in `results/` (names containing `pace`) and the figures in `plots/`.
+
+### 1. Serial SpMV
+
+The arithmetic intensity of the test matrices is between 0.08 and 0.16 flop/byte, and the measured single-core peak is 57.5 Gflop/s. SpMV reaches 1.8 Gflop/s on the matrices larger than one 32 MiB L3 slice (pdb1HYS, consph, cant) and about 3.5 Gflop/s on those that fit in it (bcsstk17, mac_econ_fwd500, cage12). scircuit also fits but reaches only 1.8 Gflop/s.
+
+![Serial roofline](plots/roofline_pace.png)
+
+### 2. OpenMP
+
+On the finite-element matrices (pdb1HYS, consph, cant), static scheduling runs about 3 times faster than dynamic scheduling at 16 threads, and `dynamic,1` is the slowest. With static scheduling each thread works on the same rows in every SpMV. On matrices with uneven row lengths, the partition with equal nonzeros per thread helps: cage12 runs 1.4 times faster than with static scheduling at 64 threads.
+
+Above 16 threads the speedup exceeds the thread count (76× for consph at 64 threads), because each thread's share of the matrix fits in the aggregate L3 cache. The bandwidth measurement used to bound these curves is being repeated, so the comparison with memory bandwidth is not shown yet.
+
+### 3. Register blocking
+
+With the unrolled kernel and 3×3 blocks, pdb1HYS and cant run 1.5 to 1.9 times faster than CSR. Their fill is close to 1 (1.00 and 1.08), so the blocked format stores almost no explicit zeros. Matrices without small dense blocks (cage12, mac_econ_fwd500) run slower in every blocked format.
+
+### 4. MPI
+
+For the banded finite-element matrices, the 1D row partition is the fastest: cant runs in 0.57 ms on 16 processes, 8 times faster than on 1 process. The 2D partition is slow on these matrices at 4 processes, because the nonzeros lie near the diagonal and the off-diagonal blocks are almost empty: the busiest process holds about twice the average number of nonzeros. On scircuit, mac_econ_fwd500, and cage12, the 2D partition becomes the fastest at 8 and 16 processes.
+
+![MPI time per SpMV](plots/m4_pace_time.png)
+
+### 5. Matrix reordering
+
+**Matrices from the earlier steps.** On one process, no reordering makes SpMV more than 10% faster, except degree ordering on scircuit (1.47 times faster). A random order slows some of them down by up to 2.2 times (mac_econ_fwd500), so their original order already has good locality. Graph partitioning reduces the number of entries of `x` that 16 processes receive, for example from 161,178 to 5,991 on scircuit, but only scircuit shows a clear drop in time (0.131 ms to 0.084 ms).
+
+**Large matrices.** M6, NLR, and AS365 have 3.5 to 4.2 million rows. Their original order performs about as badly as a random order.
+
+| Order | Speedup on 1 process | Time on 16 processes | Entries of `x` received (16 processes) | SpMV runs to amortize the reordering (1 / 16 processes) |
+| --- | --- | --- | --- | --- |
+| Original | 1.0× | 35–41 ms | 12–14 million | |
+| RCM | 2.4–2.6× | 4.7–5.7 ms | 93,000–161,000 | 37–40 / 56–59 |
+| Graph partitioning | 1.9–2.1× | 4.7–5.7 ms | 41,000–44,000 | 66–73 / 84–89 |
+| Gray | 1.1–1.25× | 32–37 ms | 10–12 million | 91–210 / 404–477 |
+| Degree | 1.1–1.2× | 43–51 ms | 15–18 million | 100–150 / never |
+
+The reordering time includes building the graph and permuting the matrix, measured on one process.
+
+![Large matrices, 1 process](plots/m5_pace_large_single.png)
+
+![Large matrices, communication time](plots/m5_pace_large_comm.png)
 
 ## Build
 

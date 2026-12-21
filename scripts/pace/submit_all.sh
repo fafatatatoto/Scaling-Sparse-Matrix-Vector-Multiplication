@@ -4,6 +4,7 @@
 #   bash scripts/pace/submit_all.sh -A <account> -q <qos> --exclusive
 # Downloads and test-builds, then submits the jobs in JOBS (default "m1_m4 m5").
 #   m1_m4       M1 to M4 in one job
+#   roof        the machine roofs only (JOBS=roof)
 # m5 is three jobs that run one after another:
 #   pace_try    quick check (1 repeat, 1 and 2 ranks, orders none/rcm/gp)
 #   pace        the 8 matrices, 1-16 ranks, 3 repeats (only if pace_try succeeds)
@@ -19,6 +20,10 @@ jobs=${JOBS:-m1_m4 m5}
 if [[ " ${jobs} " == *" m1_m4 "* ]]; then
   id=$(sbatch --parsable "$@" scripts/pace/m1_m4.sbatch)
   echo "submitted: m1_m4 ${id%%;*}, log logs/m1_m4-${id%%;*}.out"
+fi
+if [[ " ${jobs} " == *" roof "* ]]; then
+  id=$(sbatch --parsable "$@" scripts/pace/roof.sbatch)
+  echo "submitted: roof ${id%%;*}, log logs/roof-${id%%;*}.out"
 fi
 if [[ " ${jobs} " != *" m5 "* ]]; then
   exit 0

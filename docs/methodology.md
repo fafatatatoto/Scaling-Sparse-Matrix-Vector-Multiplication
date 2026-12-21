@@ -157,7 +157,7 @@ Milestone 2 uses `read_gbps` as the bandwidth roof, not the triad. SpMV traffic 
 The roof for `T` threads is the maximum measured over all thread counts up to `T`. More threads cannot lower the memory system's capacity; a dip at large `T` (seen at 12 threads under WSL) is contention or preemption, and it belongs to the kernel's curve, not the ceiling.
 
 - Compute roof: eight independent register FMAs, selected from AVX-512, AVX2 FMA, or scalar by the compiler's `-march=native` macros. An FMA counts as two flops. This is a measured rate, not a vendor peak.
-- Bandwidth roof: a triad `a[i] = b[i] + scalar * c[i]`. Each array is at least four times the last-level cache and at most 256 MiB. Bytes follow the STREAM convention, `24 * n` (two reads and one write), not the write-allocate count used for SpMV's `y`.
+- Bandwidth roof: a triad `a[i] = b[i] + scalar * c[i]`. Each array is at least four times the total last-level cache (all L3 instances, so all slices of a multi-chiplet CPU count) and at most 1 GiB. `llc_bytes` is that total. Before this change only cpu0's slice was counted, which on a 2-socket AMD EPYC 7513 (8 slices of 32 MiB) left the arrays inside the aggregate L3 at 24 or more threads. Bytes follow the STREAM convention, `24 * n` (two reads and one write), not the write-allocate count used for SpMV's `y`.
 
 The roofline y-axis is measured GFLOP/s. The x-axis for CSR is the segment from `ai_x_reloaded` to `ai_x_reused`. A point above the STREAM line means the compulsory bytes were served from cache faster than DRAM, which is expected when the working set fits in the last-level cache.
 

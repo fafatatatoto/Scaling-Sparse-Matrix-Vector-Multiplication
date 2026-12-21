@@ -3,6 +3,7 @@
 #include "check.hpp"
 #include "dense.hpp"
 #include "dist.hpp"
+#include "machine.hpp"
 #include "mm_io.hpp"
 #include "reorder.hpp"
 #include "source_dir.hpp"
@@ -12,6 +13,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <omp.h>
 #include <sstream>
@@ -19,6 +22,8 @@
 #include <string>
 #include <utility>
 #include <vector>
+
+#include <unistd.h>
 
 namespace {
 
@@ -827,6 +832,36 @@ void test_gray() {
   }
 }
 
+// A fake sysfs tree like a 2-socket EPYC: 8 CPUs, 4 L3 slices of 32 MiB
+// shared by pairs of CPUs, and cpu8 with no cache information.
+void test_total_cache_bytes() {
+  namespace fs = std::filesystem;
+  const fs::path root = fs::temp_directory_path() / ("spmv_fake_cpu_" + std::to_string(::getpid()));
+  fs::remove_all(root);
+  const auto write = [](const fs::path& path, const std::string& text) {
+    fs::create_directories(path.parent_path());
+    std::ofstream(path) << text << '\n';
+  };
+  for (int cpu = 0; cpu < 8; ++cpu) {
+    const fs::path cache = root / ("cpu" + std::to_string(cpu)) / "cache";
+    const int first = cpu - cpu % 2;
+    write(cache / "index3" / "size", "32768K");
+    write(cache / "index3" / "shared_cpu_list", std::to_string(first) + "-" + std::to_string(first + 1));
+    write(cache / "index2" / "size", "512K");
+    write(cache / "index2" / "shared_cpu_list", std::to_string(cpu));
+  }
+  fs::create_directories(root / "cpu8");
+  fs::create_directories(root / "cpufreq" / "cache" / "index3");  // not a cpuN directory
+  write(root / "cpufreq" / "cache" / "index3" / "size", "999M");
+  write(root / "cpufreq" / "cache" / "index3" / "shared_cpu_list", "0-7");
+
+  EXPECT(spmv::total_cache_bytes(3, root.string()) == 4 * (int64_t{32} << 20));
+  EXPECT(spmv::total_cache_bytes(2, root.string()) == 8 * (int64_t{512} << 10));
+  EXPECT(!spmv::total_cache_bytes(4, root.string()).has_value());
+  EXPECT(!spmv::total_cache_bytes(3, (root / "missing").string()).has_value());
+  fs::remove_all(root);
+}
+
 }  // namespace
 
 int main() {
@@ -858,6 +893,7 @@ int main() {
   test_gp();
   test_gray();
   test_bcsr();
+  test_total_cache_bytes();
 
   if (g_failed != 0) {
     std::cerr << g_failed << " check(s) failed\n";

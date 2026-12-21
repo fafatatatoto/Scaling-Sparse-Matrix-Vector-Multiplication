@@ -1,0 +1,12 @@
+date: 2026-12-21T15:01:51-05:00
+host: Linux 5.14.0-687.75.1.el9_8.x86_64 x86_64
+cpu: AMD EPYC 7513 32-Core Processor
+mpi: mpirun (Open MPI) 4.1.5
+launcher: mpirun --bind-to core --map-by core
+reorders: none rcm random random_rcm degree gp gray
+schemes: row_halo
+ranks: 1 2 4 8 16
+single_parts: 64
+matrices: scripts/matrices_large.txt
+repeats: 3
+commit: 571efe3 (dirty)

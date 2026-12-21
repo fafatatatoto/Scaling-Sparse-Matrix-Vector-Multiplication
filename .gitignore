@@ -17,3 +17,6 @@ docs/m*_exercises.md
 results/m5_env.txt
 plots/m5_local*
 *.tgz
+
+# results from PACE are part of the repo
+!results/*pace*.csv

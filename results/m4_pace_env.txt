@@ -1,0 +1,9 @@
+date: 2026-12-21T15:04:35-05:00
+host: Linux 5.14.0-687.75.1.el9_8.x86_64 x86_64
+cpu: AMD EPYC 7513 32-Core Processor
+mpi: mpirun (Open MPI) 4.1.5
+launcher: mpirun --bind-to core --map-by core
+ranks: 1 2 4 8 16
+schemes: row col 2d
+repeats: 3
+commit: 3727dba

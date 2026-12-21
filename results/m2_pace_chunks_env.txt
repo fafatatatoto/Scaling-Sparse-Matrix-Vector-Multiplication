@@ -1,0 +1,11 @@
+date: 2026-12-21T14:14:36-05:00
+host: Linux 5.14.0-687.75.1.el9_8.x86_64 x86_64
+cpu: AMD EPYC 7513 32-Core Processor
+nproc: 64
+threads: 4 8 16
+schedules: static dynamic,1 dynamic,16 dynamic,64 dynamic,256 dynamic,1024 guided
+repeats: 3
+kernels: omp
+OMP_PROC_BIND: close
+OMP_PLACES: cores
+commit: 3727dba
