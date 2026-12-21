@@ -86,7 +86,7 @@ Fortran `D` exponents (`2.5D+01`) are accepted.
 matrix,nrows,ncols,stored_nnz,expanded_nnz,nnz,symmetry,field,median_s,min_s,max_s,gflops,bytes_x_reused,bytes_x_reloaded,gbps_x_reused,gbps_x_reloaded,ai_x_reused,ai_x_reloaded,unique_cols,samples,batch,kernel,threads,schedule,static_imbalance,block,fill_ratio
 ```
 
-`kernel` is `serial`, `omp`, or `dense`. `threads` is the OpenMP thread count for `omp` and 1 otherwise. `schedule` is the `schedule(runtime)` setting in effect, such as `static` or `dynamic,64`, and `none` for serial and dense rows. `static_imbalance` is defined under [Load balance](#load-balance); it is 1 for serial and dense rows. `kernel` is also `omp_nnz` (M2 exercise), `bcsr` or `bcsr_unrolled` (M3). `block` is `RxC` for the BCSR kernels and `csr` otherwise; `fill_ratio` is defined under [Register blocking](#register-blocking-bcsr) and is 1 for CSR rows. BCSR rows leave `static_imbalance` as `nan`: it describes CSR rows, not block rows. Do not append rows to a CSV written before these columns existed.
+`kernel` is `serial`, `omp`, or `dense`. `threads` is the OpenMP thread count for `omp` and 1 otherwise. `schedule` is the `schedule(runtime)` setting in effect, such as `static` or `dynamic,64`, and `none` for serial and dense rows. `static_imbalance` is defined under [Load balance](#load-balance); it is 1 for serial and dense rows. `kernel` is also `omp_nnz` (M2), `bcsr` or `bcsr_unrolled` (M3). `block` is `RxC` for the BCSR kernels and `csr` otherwise; `fill_ratio` is defined under [Register blocking](#register-blocking-bcsr) and is 1 for CSR rows. BCSR rows leave `static_imbalance` as `nan`: it describes CSR rows, not block rows. Do not append rows to a CSV written before these columns existed.
 
 ## Load balance
 

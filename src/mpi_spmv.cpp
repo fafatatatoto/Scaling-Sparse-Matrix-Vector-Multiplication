@@ -1,13 +1,5 @@
-// M4 exercises: the three ways to cut y = A*x across MPI ranks.
-// What each rank owns is in include/mpi_spmv.hpp (the table above DistSpmv);
-// the task cards are in docs/m4_exercises.md. Each function throws
-// "not implemented" until you write it; the tests print SKIP until then.
-//
-// Tools you have:
-//   extract_block(A, rows, cols)   this rank's piece of A (include/dist.hpp)
-//   block_range(n, parts, index)   who owns which piece of a vector
-//   csr_spmv(local, x, y)          the serial kernel from M1 (include/spmv.hpp)
-//   timed(t.comm_s, [&] { ... })   adds the time of { ... } to a timer
+// The setup and step of each distributed SpMV scheme. What each rank owns is in
+// the table above DistSpmv in include/mpi_spmv.hpp.
 #include "mpi_spmv.hpp"
 #include "spmv.hpp"
 
@@ -15,7 +7,7 @@
 #include <algorithm>
 namespace spmv {
 
-// ---- Exercise A: 1D row ------------------------------------------------------
+// ---- 1D row ------------------------------------------------------
 
 void setup_row(const CsrMatrix& A, DistSpmv& d) {
   d.local = extract_block(A, d.y_owned, {0, A.ncols});
@@ -31,7 +23,6 @@ void setup_row(const CsrMatrix& A, DistSpmv& d) {
 }
 
 void step_row(DistSpmv& d, std::span<const double> x, std::span<double> y, Timers& t) {
-  // TODO(M4 exercise A)
   timed(t.comm_s, [&]{
       MPI_Allgatherv(x.data(), (int)x.size(), MPI_DOUBLE, d.x_work.data(), d.counts.data(), d.displs.data(), MPI_DOUBLE, d.comm);
   });
@@ -40,10 +31,9 @@ void step_row(DistSpmv& d, std::span<const double> x, std::span<double> y, Timer
   });
 }
 
-// ---- Exercise B: 1D column ---------------------------------------------------
+// ---- 1D column ---------------------------------------------------
 
 void setup_col(const CsrMatrix& A, DistSpmv& d) {
-  // TODO(M4 exercise B)
   d.local = extract_block(A, {0, A.nrows}, d.x_owned);
   d.y_work.resize(A.nrows);
   d.counts.resize(d.size);
@@ -67,7 +57,7 @@ void step_col(DistSpmv& d, std::span<const double> x, std::span<double> y, Timer
   
 }
 
-// ---- Exercise C: 2D grid -----------------------------------------------------
+// ---- 2D grid -----------------------------------------------------
 
 void setup_grid2d(const CsrMatrix& A, DistSpmv& d) {
   MPI_Comm_split(d.comm, d.my_row, d.my_col, &d.row_comm);   // 同 my_row 的一組
@@ -97,8 +87,8 @@ void step_grid2d(DistSpmv& d, std::span<const double> x, std::span<double> y, Ti
   });
 }
 
-// ---- M5 exercise B: 1D row with a halo exchange -----------------------------
-// See docs/m5_exercises.md. The plan fields (send_* / recv_*) are described in
+// ---- 1D row with a halo exchange -----------------------------
+// The plan fields (send_* / recv_*) are described in
 // include/mpi_spmv.hpp; owner_of(j, n, p) tells which rank owns x[j].
 
 void setup_row_halo(const CsrMatrix& A, DistSpmv& d) {

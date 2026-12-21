@@ -1,4 +1,4 @@
-// M5 exercise E (optional): Gray order. See docs/m5_exercises.md.
+// Gray order.
 #include "reorder.hpp"
 
 #include <algorithm>

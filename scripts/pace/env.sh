@@ -21,7 +21,7 @@ if [[ -z "${NO_METIS:-}" ]] && module -t avail metis 2>&1 | grep -qi '^metis'; t
   module load metis
   echo "loaded METIS module"
 else
-  echo "no METIS module: --reorder gp will be skipped" >&2
+  echo "no METIS module: --reorder gp is skipped unless CMake finds METIS another way" >&2
 fi
 
 if [[ ${_spmv_had_u} == 1 ]]; then

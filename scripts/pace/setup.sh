@@ -9,6 +9,7 @@ cd "${root}"
 source "${root}/scripts/pace/env.sh"
 
 bash "${root}/scripts/download_matrices.sh"
+MATRICES="${root}/scripts/matrices_large.txt" bash "${root}/scripts/download_matrices.sh"
 
 # A build from another machine (-march=native, other paths) must not be reused.
 rm -rf "${root}/build"
@@ -19,4 +20,4 @@ cmake --build build -j 8
 mkdir -p "${root}/logs"
 echo
 ./build/spmv_mpi --help | tail -1 || true
-echo "next: sbatch scripts/pace/m5.sbatch"
+echo "login-node build works (each job rebuilds for its own CPU). next: scripts/pace/submit_all.sh"

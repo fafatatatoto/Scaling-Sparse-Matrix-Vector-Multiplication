@@ -1,5 +1,5 @@
-// M4 tests. ctest runs this under mpirun with 1, 2, 3 and 4 ranks.
-// Each scheme prints SKIP until its setup and step are written.
+// Checks every distributed scheme against serial csr_spmv.
+// ctest runs this under mpirun with 1, 2, 3 and 4 ranks.
 #include "mm_io.hpp"
 #include "mpi_spmv.hpp"
 #include "reorder.hpp"
@@ -48,21 +48,9 @@ spmv::CsrMatrix random_csr(int64_t nrows, int64_t ncols, double density, uint64_
   return A;
 }
 
-// Returns false (and prints SKIP on rank 0) if the scheme is not written yet.
-bool test_scheme(spmv::Scheme scheme, const std::string& name, const spmv::CsrMatrix& A) {
+void test_scheme(spmv::Scheme scheme, const std::string& name, const spmv::CsrMatrix& A) {
   const std::string label = std::string(spmv::to_string(scheme)) + " on " + name;
-  spmv::DistSpmv d;
-  try {
-    d = spmv::setup(A, scheme, MPI_COMM_WORLD);
-  } catch (const std::logic_error& error) {
-    if (std::string(error.what()).find("not implemented") == std::string::npos) {
-      throw;
-    }
-    if (g_rank == 0) {
-      std::cout << "SKIP " << error.what() << '\n';
-    }
-    return false;
-  }
+  spmv::DistSpmv d = spmv::setup(A, scheme, MPI_COMM_WORLD);
 
   // The local blocks must cover A exactly once.
   long long local_nnz = d.local.nnz;
@@ -99,20 +87,9 @@ bool test_scheme(spmv::Scheme scheme, const std::string& name, const spmv::CsrMa
   for (int call = 0; call < 3; ++call) {
     std::vector<double> y_local(static_cast<std::size_t>(d.y_owned.size()), -1.0);
     spmv::Timers t;
-    try {
-      spmv::step(d, x_local, y_local, t);
-    } catch (const std::logic_error& error) {
-      if (std::string(error.what()).find("not implemented") == std::string::npos) {
-        throw;
-      }
-      if (g_rank == 0 && call == 0) {
-        std::cout << "SKIP " << error.what() << '\n';
-      }
-      spmv::free_dist(d);
-      return false;
-    }
+    spmv::step(d, x_local, y_local, t);
     if (t.compute_s <= 0.0 && d.local.nnz > 0) {
-      fail(label + ": compute_s is 0; wrap the local SpMV in timed(t.compute_s, ...)");
+      fail(label + ": compute_s is 0: the local SpMV is not timed");
     }
     for (int64_t i = 0; i < d.y_owned.size(); ++i) {
       const int64_t row = d.y_owned.begin + i;
@@ -130,7 +107,6 @@ bool test_scheme(spmv::Scheme scheme, const std::string& name, const spmv::CsrMa
     }
   }
   spmv::free_dist(d);
-  return true;
 }
 
 }  // namespace
@@ -156,9 +132,7 @@ int main(int argc, char** argv) {
     for (spmv::Scheme scheme :
          {spmv::Scheme::row, spmv::Scheme::col, spmv::Scheme::grid2d, spmv::Scheme::row_halo}) {
       for (const auto& [name, A] : matrices) {
-        if (!test_scheme(scheme, name, A)) {
-          break;
-        }
+        test_scheme(scheme, name, A);
       }
     }
   } catch (const std::exception& ex) {

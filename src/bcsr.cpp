@@ -1,7 +1,4 @@
-// M3 exercises: CSR -> BCSR conversion and the BCSR kernels.
-// The layout is documented in include/bcsr.hpp; the task cards are in
-// docs/m3_exercises.md. Each function throws "not implemented" until you
-// write it; the tests print SKIP for it until then.
+// CSR -> BCSR conversion and the BCSR kernels. The layout is in include/bcsr.hpp.
 #include "bcsr.hpp"
 #include <algorithm>
 #include <stdexcept>
@@ -12,7 +9,6 @@ BcsrMatrix csr_to_bcsr(const CsrMatrix& A, int r, int c) {
   if (r < 1 || c < 1) {
     throw std::invalid_argument("csr_to_bcsr: r and c must be >= 1");
   }
-  // TODO(M3 exercise A): build the BCSR matrix.
   BcsrMatrix BM;
   BM.r = r;
   BM.c = c;
@@ -91,7 +87,7 @@ void bcsr_spmv(const BcsrMatrix& A, std::span<const double> x, std::span<double>
 
 namespace {
 
-// TODO(M3 exercise C): the same kernel with R and C known at compile time.
+// The same kernel with R and C known at compile time.
 // x and y are the padded vectors' data; sizes were checked by the caller.
 template <int R, int C>
 void bcsr_spmv_fixed(const BcsrMatrix& A, const double* x, double* y) {
@@ -117,7 +113,7 @@ void bcsr_spmv_fixed(const BcsrMatrix& A, const double* x, double* y) {
 
 }  // namespace
 
-// Plumbing: picks the template instance for A's block size.
+// Picks the template instance for A's block size.
 // Keep this list in sync with unrolled_block_sizes() in src/bcsr_stats.cpp.
 void bcsr_spmv_unrolled(const BcsrMatrix& A, std::span<const double> x, std::span<double> y) {
   require_bcsr_sizes(A, x, y, "bcsr_spmv_unrolled");

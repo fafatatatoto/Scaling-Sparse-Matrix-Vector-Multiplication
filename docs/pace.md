@@ -1,50 +1,51 @@
 # 在 PACE 上跑 M5
 
-本機（WSL、筆電）的計時會受其他程式影響，最多也只有 12 條執行緒。PACE 的計算節點是獨佔的伺服器，數字比較乾淨，也能跑到 16 個 rank。
+`<帳號>`、登入位址、account、QOS 以課程或 PACE 文件為準（ICE 和 Phoenix 不同）。
 
-## 1. 把程式碼搬上去
-
-二選一：
+## 1. 從本機把程式碼傳上去
 
 ```bash
-# a. 先 commit、push 到 GitHub，在 PACE 上 clone
-git clone <你的 repo URL> ~/spMV
-
-# b. 不 commit，直接從本機同步（不帶 build/、data/）
-rsync -av --exclude build --exclude data --exclude .git ~/projects/spMV/ <帳號>@login-ice.pace.gatech.edu:~/spMV/
+rsync -av --exclude build --exclude data --exclude .git --exclude resources --exclude results \
+  ~/projects/spMV/ <帳號>@login-ice.pace.gatech.edu:~/spMV/
 ```
 
-登入節點的位址以你的課程或 PACE 文件為準（ICE / Phoenix 不同）。
-
-## 2. 在登入節點準備一次
+## 2. 在 PACE 登入節點，一個指令送出全部
 
 ```bash
 cd ~/spMV
-module avail gcc openmpi cmake metis     # 看有哪些版本
-bash scripts/pace/setup.sh               # 載入模組、下載矩陣、編譯、跑測試
+module avail gcc openmpi cmake metis     # 先看模組名稱
+bash scripts/pace/submit_all.sh --exclusive
 ```
 
-模組名稱不對的話：`PACE_MODULES="gcc/12.3.0 openmpi/4.1.5 cmake" bash scripts/pace/setup.sh`。有 `metis` 模組會自動載入；沒有的話 `gp` 會被跳過，其他照跑。
+- 需要 account 或 QOS 就接在後面：`submit_all.sh -A <account> -q <qos> --exclusive`。
+- 佇列不接受 `--exclusive` 就拿掉，但節點可能跟別人共用，計時會比較不準。
+- 模組名稱不同：`PACE_MODULES="gcc/<版本> openmpi/<版本> cmake" bash scripts/pace/submit_all.sh ...`。
+- 沒有 METIS 模組：`gp` 會自動跳過。若自己裝了，先 `export METIS_ROOT=<路徑>`。
 
-## 3. 送出工作
+它會下載矩陣、試編譯，再送出三個依序執行的工作：
 
-先打開 `scripts/pace/m5.sbatch`，把課程給的 `#SBATCH -A / -q / -p` 那幾行補上（作業範本裡就有）。可以的話打開 `--exclusive`。
+| 工作 | 內容 | 時間上限 |
+|---|---|---|
+| `pace_try` | 快速檢查；失敗的話後面兩個不會跑 | 30 分鐘 |
+| `pace` | 8 個矩陣，1–16 個 rank，3 次重複 | 4 小時 |
+| `pace_large` | M6、NLR、AS365（各超過 2000 萬個非零元），只跑 row_halo | 6 小時 |
+
+每個工作都在自己的計算節點上重新編譯（`-march=native` 要配合那台的 CPU）並跑測試。每個 rank 都會讀整個矩陣，M6 一個 rank 約 1.3 GB，所以大矩陣申請 48 GB。
+
+## 3. 看進度
 
 ```bash
-sbatch scripts/pace/m5.sbatch            # 印出 job id
-squeue -u $USER                          # 看排隊狀態
-tail -f logs/m5-<job id>.out             # 看進度
+squeue -u $USER
+tail -f logs/m5-<job id>.out
 ```
 
-`setup.sh` 用的 `PACE_MODULES` 也要在送出時給一樣的：`PACE_MODULES="..." sbatch scripts/pace/m5.sbatch`。
-
-預設：rank 數 `1 2 4 8 16`，7 種排法，3 次重複，上限 3 小時。要改就在 sbatch 前面加環境變數，例如 `RANKS="1 4 16" REPEATS=1 sbatch scripts/pace/m5.sbatch`。
+`pace_try` 失敗時，後面的工作會卡在 `DependencyNeverSatisfied`，用 `scancel <job id>` 取消，修好再重送。
 
 ## 4. 拿回結果
 
-輸出是 `results/m5_pace.csv`、`results/m5_pace_env.txt`、`logs/m5-<job id>-node.txt`；PACE 上有 matplotlib 的話還有 `plots/m5_pace_*.png`。沒有的話拿回本機畫：
-
 ```bash
-scp <帳號>@login-ice.pace.gatech.edu:~/spMV/results/m5_pace* results/
-python3 scripts/plot_m5.py results/m5_pace.csv plots results/table_m5_pace.csv m5_pace
+# PACE 上
+tar czf m5_pace.tgz results/*m5_pace* logs
+# 本機
+cd ~/projects/spMV && scp <帳號>@login-ice.pace.gatech.edu:~/spMV/m5_pace.tgz . && tar xzf m5_pace.tgz
 ```

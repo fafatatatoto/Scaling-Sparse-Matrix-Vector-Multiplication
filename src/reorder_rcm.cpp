@@ -1,6 +1,4 @@
-// M5 exercise A: reverse Cuthill-McKee. See docs/m5_exercises.md.
-// The graph type is in include/reorder.hpp: neighbors of v are
-// g.adj[g.ptr[v] .. g.ptr[v+1]-1], and g.degree(v) is how many there are.
+// Reverse Cuthill-McKee.
 #include "reorder.hpp"
 
 #include <algorithm>

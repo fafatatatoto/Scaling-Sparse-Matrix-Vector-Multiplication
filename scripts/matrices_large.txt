@@ -1,0 +1,6 @@
+# group name
+# M5 on PACE: 2D meshes with more than 20M nonzeros, where the SC '25 paper
+# (Figure 9) reports about 10x faster SpGEMM after RCM.
+DIMACS10 M6
+DIMACS10 NLR
+DIMACS10 AS365

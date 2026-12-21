@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Download the Milestone 1 SuiteSparse set into data/<name>.mtx.
+# MATRICES=file uses another list of "group name" lines (default scripts/matrices.txt).
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 mkdir -p "$root/data"
-list="$root/scripts/matrices.txt"
+list="${MATRICES:-$root/scripts/matrices.txt}"
 tmp=
 
 cleanup() {

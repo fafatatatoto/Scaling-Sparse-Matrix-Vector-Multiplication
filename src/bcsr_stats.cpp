@@ -1,5 +1,5 @@
-// BCSR plumbing: size checks, the unrolled-size list, fill statistics and the
-// traffic model. Your exercise code is in src/bcsr.cpp.
+// BCSR helpers: size checks, the unrolled-size list, fill statistics and the
+// traffic model.
 #include "bcsr.hpp"
 
 #include <algorithm>

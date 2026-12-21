@@ -6,3 +6,14 @@ compile_commands.json
 resources/
 *:Zone.Identifier
 logs/
+build-pace/
+
+# personal notes
+docs/goals.md
+docs/m*_exercises.md
+.claude/
+
+# partial local runs and archives copied from the cluster
+results/m5_env.txt
+plots/m5_local*
+m5_pace.tgz

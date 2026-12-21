@@ -1,4 +1,4 @@
-// M5 exercise D: graph partitioning with METIS. See docs/m5_exercises.md.
+// Graph partitioning with METIS.
 // Compiled with SPMV_HAVE_METIS only when CMake finds METIS
 // (sudo apt install libmetis-dev, then re-run cmake).
 #include "reorder.hpp"

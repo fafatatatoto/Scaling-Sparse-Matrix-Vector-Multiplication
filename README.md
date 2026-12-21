@@ -8,7 +8,7 @@ The project uses SpMV to cover three parts of the course:
 - shared-memory parallelism with OpenMP (lectures 6, 12)
 - distributed-memory partitioning and communication cost with MPI (lectures 9–12)
 
-Goals and milestones are in [docs/goals.md](docs/goals.md). The kernel, byte model, and timing rules are fixed in [docs/methodology.md](docs/methodology.md); later milestones reuse the same definitions.
+The kernel, byte model, and timing rules are fixed in [docs/methodology.md](docs/methodology.md); later milestones reuse the same definitions.
 
 ## Status
 
@@ -33,7 +33,7 @@ ctest --test-dir build --output-on-failure
 
 M4 needs MPI (`sudo apt install openmpi-bin libopenmpi-dev`). Without it, `spmv_mpi` and `test_mpi` are skipped and the rest still builds.
 
-M5's graph-partitioning order needs METIS (`sudo apt install libmetis-dev`, or see [docs/m5_exercises.md](docs/m5_exercises.md) for a no-sudo install). Without it, `--reorder gp` is unavailable and everything else builds.
+M5's graph-partitioning order needs METIS (`sudo apt install libmetis-dev`, or point `-DCMAKE_PREFIX_PATH` at another install). Without it, `--reorder gp` is unavailable and everything else builds.
 
 To run M5 on Georgia Tech's PACE cluster (Slurm), see [docs/pace.md](docs/pace.md).
 
@@ -101,7 +101,7 @@ src/         serial kernel, Matrix Market loader, byte model, benchmark
 benchmarks/  small matrices for tests
 tests/       correctness
 scripts/     matrix download, runs, plots
-docs/        goals and frozen methodology
+docs/        methodology, running on PACE
 data/        SuiteSparse matrices (after download)
 results/     CSV
 plots/       figures

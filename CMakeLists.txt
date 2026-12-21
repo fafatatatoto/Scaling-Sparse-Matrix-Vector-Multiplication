@@ -56,8 +56,8 @@ target_link_libraries(spmv_core PUBLIC OpenMP::OpenMP_CXX)
 spmv_warnings(spmv_core)
 spmv_optimize(spmv_core)
 
-# M5 exercise D: graph partitioning needs METIS (sudo apt install libmetis-dev).
-# Without it gp_order throws and its test is skipped; everything else builds.
+# METIS is optional (sudo apt install libmetis-dev). Without it gp_order throws
+# and its test is skipped.
 find_path(METIS_INCLUDE_DIR metis.h HINTS ENV METIS_ROOT ENV METIS_DIR PATH_SUFFIXES include)
 find_library(METIS_LIBRARY metis HINTS ENV METIS_ROOT ENV METIS_DIR PATH_SUFFIXES lib lib64)
 # METIS 5.2 built as a static library also needs GKlib.
@@ -71,7 +71,7 @@ if(METIS_INCLUDE_DIR AND METIS_LIBRARY)
     target_link_libraries(spmv_core PUBLIC ${GKLIB_LIBRARY})
   endif()
 else()
-  message(STATUS "METIS not found: --reorder gp is unavailable (M5 exercise D)")
+  message(STATUS "METIS not found: --reorder gp is unavailable")
 endif()
 
 add_executable(spmv src/main.cpp)

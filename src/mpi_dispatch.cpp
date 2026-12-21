@@ -1,4 +1,4 @@
-// M4 plumbing: fills the ownership fields and dispatches to your setup_* / step_*.
+// Fills the grid and ownership fields and dispatches to the scheme's setup_* / step_*.
 #include "mpi_spmv.hpp"
 
 #include <stdexcept>

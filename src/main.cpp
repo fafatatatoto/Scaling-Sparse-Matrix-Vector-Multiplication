@@ -34,10 +34,10 @@ with --omp the triad runs on the OpenMP threads instead.
 Options:
   --omp                time the OpenMP kernel (schedule from OMP_SCHEDULE),
                        or with --machine, run the STREAM triad in parallel
-  --omp-nnz            time the nnz-balanced OpenMP kernel (no schedule; M2 exercise)
-  --bcsr RxC           time the BCSR kernel with r-by-c blocks, e.g. --bcsr 2x2 (M3 exercise);
+  --omp-nnz            time the nnz-balanced OpenMP kernel (no schedule)
+  --bcsr RxC           time the BCSR kernel with r-by-c blocks, e.g. --bcsr 2x2;
                        its loop is schedule(runtime), so OMP_SCHEDULE and --threads apply
-  --unrolled           with --bcsr, use the compile-time unrolled kernel (M3 exercise C)
+  --unrolled           with --bcsr, use the compile-time unrolled kernel
   --fill               print block count and fill ratio for every unrolled block size, then exit
                        (needs no BCSR code; with --csv-out, appends matrix,nnz,block,nblocks,fill_ratio)
   --threads N          OpenMP thread count; overrides OMP_NUM_THREADS (needs --omp, --omp-nnz or --bcsr)

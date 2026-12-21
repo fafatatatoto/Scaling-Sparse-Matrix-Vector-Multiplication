@@ -1,5 +1,4 @@
-// M5 plumbing: graphs, permutations and locality metrics. rcm_order is yours,
-// in src/reorder_rcm.cpp.
+// Graphs, permutations and locality metrics. The orders are in src/reorder_*.cpp.
 #include "reorder.hpp"
 
 #include "dist.hpp"

@@ -15,6 +15,8 @@
 #   SINGLE_PARTS=64                        gp parts for the 1-rank run (default 64;
 #                                          with p ranks gp uses p parts)
 #   REPEATS=3
+#   BUILD_DIR=build                        (default; directory holding spmv_mpi)
+#   MATRICES=scripts/matrices.txt          (default; e.g. scripts/matrices_large.txt)
 #   MPIRUN="mpirun --use-hwthread-cpus"   (default; launcher prefix, e.g. on a cluster
 #                                          MPIRUN="mpirun --bind-to core")
 #   TAG=x                                  outputs results/m5_x.csv, plots/m5_x_*.png, ...
@@ -22,8 +24,9 @@ set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "${root}"
+build=${BUILD_DIR:-"${root}/build"}
 
-if [[ ! -x "${root}/build/spmv_mpi" ]]; then
+if [[ ! -x "${build}/spmv_mpi" ]]; then
   echo "build first (needs MPI): cmake -S . -B build && cmake --build build -j" >&2
   exit 1
 fi
@@ -32,9 +35,10 @@ reorders=${REORDERS:-"none rcm random random_rcm degree gp gray"}
 schemes=${SCHEMES:-"row row_halo"}
 ranks_list=${RANKS:-"1 2 4 8"}
 single_parts=${SINGLE_PARTS:-64}
+export MATRICES=${MATRICES:-"${root}/scripts/matrices.txt"}
 read -r -a mpirun_cmd <<< "${MPIRUN:-mpirun --use-hwthread-cpus}"
 
-if ! "${mpirun_cmd[@]}" -np 1 "${root}/build/spmv_mpi" --help < /dev/null | grep -q '^METIS: yes'; then
+if ! "${mpirun_cmd[@]}" -np 1 "${build}/spmv_mpi" --help < /dev/null | grep -q '^METIS: yes'; then
   if [[ " ${reorders} " == *" gp "* ]]; then
     echo "spmv_mpi has no METIS: skipping --reorder gp (sudo apt install libmetis-dev, re-run cmake)" >&2
     reorders=$(echo " ${reorders} " | sed 's/ gp / /' | xargs)
@@ -60,6 +64,7 @@ rm -f "${m5}" "${table}" "${env_file}"
   echo "schemes: ${schemes}"
   echo "ranks: ${ranks_list}"
   echo "single_parts: ${single_parts}"
+  echo "matrices: ${MATRICES}"
   echo "repeats: ${repeats}"
   echo "commit: $(git -C "${root}" rev-parse --short HEAD 2>/dev/null || echo none)$(git -C "${root}" diff --quiet 2>/dev/null || echo ' (dirty)')"
 } > "${env_file}"
@@ -81,12 +86,12 @@ for (( rep = 1; rep <= repeats; ++rep )); do
             parts=${single_parts}
           fi
           # < /dev/null: mpirun would otherwise eat the matrix list on stdin.
-          "${mpirun_cmd[@]}" -np "${p}" "${root}/build/spmv_mpi" "${matrix}" --scheme "${s}" \
+          "${mpirun_cmd[@]}" -np "${p}" "${build}/spmv_mpi" "${matrix}" --scheme "${s}" \
             --reorder "${o}" --parts "${parts}" --csv-out "${m5}" < /dev/null > /dev/null
         done
       done
     done
-  done < "${root}/scripts/matrices.txt"
+  done < "${MATRICES}"
 done
 
 # Plotting needs matplotlib; on a cluster without it, keep the CSV and plot elsewhere.

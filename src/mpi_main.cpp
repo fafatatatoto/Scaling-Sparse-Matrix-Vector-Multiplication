@@ -1,4 +1,4 @@
-// M4 harness: times one distributed SpMV scheme. Run under mpirun:
+// Times one distributed SpMV scheme. Run under mpirun:
 //   mpirun --use-hwthread-cpus -np 4 ./build/spmv_mpi data/cant.mtx --scheme row
 // Every rank reads the matrix file; the scheme decides what each rank keeps.
 #include "mm_io.hpp"
@@ -27,13 +27,13 @@ using spmv::Timers;
 void usage(std::ostream& out) {
   out << R"(Usage: mpirun -np P spmv_mpi <matrix.mtx> --scheme row|col|2d|row_halo [options]
 
-Distributed CSR SpMV (M4). Checks the result against serial csr_spmv, then
+Distributed CSR SpMV. Checks the result against serial csr_spmv, then
 times one SpMV and splits the time into compute and communication.
 
 Options:
   --scheme S         row (1D row), col (1D column), 2d (2D grid), or
-                     row_halo (1D row, receives only the x it uses; M5)
-  --reorder R        applied before the split (M5): none (default), rcm, random,
+                     row_halo (1D row, receives only the x it uses)
+  --reorder R        applied before the split: none (default), rcm, random,
                      random_rcm (shuffle, then rcm: can RCM undo a bad order?),
                      degree, gp (METIS, needs a build with METIS), or gray
   --parts K          parts for --reorder gp (default: the number of ranks)

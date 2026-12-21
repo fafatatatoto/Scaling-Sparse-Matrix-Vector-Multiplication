@@ -1,6 +1,6 @@
 #pragma once
 
-// M5: reorder a square matrix so nonzeros gather near the diagonal (fewer
+// Reorders a square matrix so nonzeros gather near the diagonal (fewer
 // off-block nonzeros, less communication) or so similar rows sit together
 // (better x reuse on one node).
 // An order is a list `order` of length n: new index i holds old index order[i].
@@ -24,33 +24,29 @@ struct Graph {
 
 Graph symmetric_graph(const CsrMatrix& A);
 
-// ---- Written by you (M5 exercises A, C, D, E; see docs/m5_exercises.md) -----
-
 // Reverse Cuthill-McKee: BFS from a low-degree vertex, visiting each vertex's
 // unvisited neighbors in increasing degree; restart from a low-degree
 // unvisited vertex for every connected component; reverse the result.
 // Returns an order (see top of file).
 std::vector<int32_t> rcm_order(const Graph& g);
 
-// Degree order (M5 exercise C): vertices by decreasing degree; equal degrees
+// Degree order: vertices by decreasing degree; equal degrees
 // keep their original relative order (smaller index first).
 std::vector<int32_t> degree_order(const Graph& g);
 
-// Graph partitioning (M5 exercise D, needs METIS): split g into nparts parts
+// Graph partitioning (needs METIS): split g into nparts parts
 // with METIS_PartGraphKway (edge-cut objective), then list part 0's vertices,
 // then part 1's, ... keeping original relative order inside a part.
 // nparts == 1 returns the identity. Throws std::runtime_error if this build
 // has no METIS (see have_metis).
 std::vector<int32_t> gp_order(const Graph& g, int nparts);
 
-// Gray order (M5 exercise E, optional). Split the columns into 64 segments,
+// Gray order. Split the columns into 64 segments,
 // segment(j) = j * 64 / ncols. Row i's signature has bit s set when row i
 // stores an entry in segment s. Rows are sorted by the position of their
 // signature in the Gray-code sequence (inverse Gray code of the signature),
 // ties by original index. Rows and columns are permuted by the same order.
 std::vector<int32_t> gray_order(const CsrMatrix& A);
-
-// ---- Plumbing -----------------------------------------------------------------
 
 // True if this build found METIS (CMake), so gp_order can work.
 bool have_metis();

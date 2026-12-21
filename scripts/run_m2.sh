@@ -6,7 +6,7 @@
 #   THREADS="1 2 4 8"  SCHEDULES="static dynamic,64 guided"  REPEATS=5  ./scripts/run_m2.sh
 #
 # KERNELS (default "omp") picks the parallel kernels: "omp" runs once per
-# schedule; "omp_nnz" (the nnz-balanced exercise kernel) has no schedule and
+# schedule; "omp_nnz" (the nnz-balanced kernel) has no schedule and
 # runs once per thread count.
 #
 # TAG names the output so a side experiment does not overwrite the main run:

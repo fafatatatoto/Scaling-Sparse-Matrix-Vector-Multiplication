@@ -59,8 +59,6 @@ void csr_spmv_omp_nnz(const CsrMatrix& A, std::span<const double> x, std::span<d
     throw std::invalid_argument("csr_spmv_omp_nnz: x and y dimensions do not match A");
   }
 
-  // TODO(M2 exercise C): replace this throw with the nnz-balanced kernel.
-  // See docs/m2_exercises.md. The test suite skips this kernel until then.
   const int32_t* col_idx = A.col_idx.data();
   const double* values = A.values.data();
   const double* x_data = x.data();

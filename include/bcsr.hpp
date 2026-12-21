@@ -53,23 +53,19 @@ inline int64_t padded_y_size(const BcsrMatrix& A) {
 void require_bcsr_sizes(const BcsrMatrix& A, std::span<const double> x, std::span<double> y,
                         const char* name);
 
-// ---- Written by you (M3 exercises; see docs/m3_exercises.md) --------------
-
-// Exercise A: convert CSR to r-by-c BCSR as described above.
+// Converts CSR to r-by-c BCSR as described above.
 // Requires r >= 1 and c >= 1. nblocks must equal block_stats(A, r, c).nblocks.
 BcsrMatrix csr_to_bcsr(const CsrMatrix& A, int r, int c);
 
-// Exercise B: y = A*x for any r and c, with loops over i < r and j < c.
+// y = A*x for any r and c.
 // x and y are padded (require_bcsr_sizes). Overwrites all of y, padding rows included.
 void bcsr_spmv(const BcsrMatrix& A, std::span<const double> x, std::span<double> y);
 
-// Exercise C: same contract, but r and c are compile-time constants, so the
+// Same contract as bcsr_spmv, but r and c are compile-time constants, so the
 // compiler can fully unroll the block. Dispatches on (A.r, A.c) to
 // bcsr_spmv_fixed<R, C>; throws invalid_argument for a size not in
 // unrolled_block_sizes().
 void bcsr_spmv_unrolled(const BcsrMatrix& A, std::span<const double> x, std::span<double> y);
-
-// ---- Plumbing ---------------------------------------------------------------
 
 struct BlockSize {
   int r = 1;

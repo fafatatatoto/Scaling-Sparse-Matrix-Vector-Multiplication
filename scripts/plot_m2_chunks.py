@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Milestone 2 exercise A: GFLOP/s against schedule and chunk size.
+"""Milestone 2: GFLOP/s against schedule and chunk size.
 
 Input is a run_m2.sh CSV, normally from
   TAG=chunks THREADS="4 6 8" SCHEDULES="static dynamic,1 ..." ./scripts/run_m2.sh

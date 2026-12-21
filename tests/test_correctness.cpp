@@ -360,7 +360,6 @@ void test_omp_matches_serial() {
   omp_set_num_threads(saved_threads);
 }
 
-// Skips until the exercise kernel is written (it throws logic_error until then).
 void test_omp_nnz_matches_serial() {
   const int saved_threads = omp_get_max_threads();
   const char* fixtures[] = {"tiny.mtx", "tiny_symmetric.mtx", "tiny_skew.mtx", "tiny_pattern.mtx",
@@ -376,16 +375,7 @@ void test_omp_nnz_matches_serial() {
     for (int threads : {1, 2, 3, 4, 8, 13}) {
       omp_set_num_threads(threads);
       std::vector<double> got(static_cast<std::size_t>(matrix.nrows), -1.0);
-      try {
-        spmv::csr_spmv_omp_nnz(matrix, x, got);
-      } catch (const std::logic_error& error) {
-        if (std::string(error.what()).find("not implemented") != std::string::npos) {
-          std::cout << "SKIP csr_spmv_omp_nnz: not implemented yet (M2 exercise C)\n";
-          omp_set_num_threads(saved_threads);
-          return;
-        }
-        throw;
-      }
+      spmv::csr_spmv_omp_nnz(matrix, x, got);
       if (got != want) {
         fail(std::string("csr_spmv_omp_nnz differs from csr_spmv on ") + name + " with " +
              std::to_string(threads) + " threads");
@@ -506,10 +496,6 @@ spmv::CsrMatrix random_csr(int64_t nrows, int64_t ncols, double density, uint64_
   return A;
 }
 
-bool not_implemented(const std::logic_error& error) {
-  return std::string(error.what()).find("not implemented") != std::string::npos;
-}
-
 // Structure of csr_to_bcsr's output, checked against the CSR it came from.
 void check_bcsr_structure(const spmv::CsrMatrix& A, const spmv::BcsrMatrix& B, int r, int c,
                           const std::string& label) {
@@ -571,7 +557,6 @@ void check_bcsr_structure(const spmv::CsrMatrix& A, const spmv::BcsrMatrix& B, i
   }
 }
 
-// Exercises A, B, C. Each part prints SKIP until it is written.
 void test_bcsr() {
   omp_sched_t saved_kind{};
   int saved_chunk = 0;
@@ -589,9 +574,6 @@ void test_bcsr() {
   matrices.emplace_back("random 1x41", random_csr(1, 41, 0.3, 4));
   matrices.emplace_back("random 23x23 empty", random_csr(23, 23, 0.0, 5));
 
-  bool convert_ok = true;
-  bool generic_ok = true;
-  bool unrolled_ok = true;
   for (const auto& [name, A] : matrices) {
     std::vector<double> x(static_cast<std::size_t>(A.ncols));
     for (std::size_t j = 0; j < x.size(); ++j) {
@@ -608,43 +590,21 @@ void test_bcsr() {
 
     for (const spmv::BlockSize& size : spmv::unrolled_block_sizes()) {
       const std::string label = name + " " + std::to_string(size.r) + "x" + std::to_string(size.c);
-      if (!convert_ok) {
-        break;
-      }
-      spmv::BcsrMatrix B;
-      try {
-        B = spmv::csr_to_bcsr(A, size.r, size.c);
-      } catch (const std::logic_error& error) {
-        if (!not_implemented(error)) {
-          throw;
-        }
-        std::cout << "SKIP csr_to_bcsr and the BCSR kernels: not implemented yet (M3 exercise A)\n";
-        convert_ok = false;
-        break;
-      }
+      const spmv::BcsrMatrix B = spmv::csr_to_bcsr(A, size.r, size.c);
       check_bcsr_structure(A, B, size.r, size.c, label);
 
       // Padded x: real entries, then 7s that only ever meet fill zeros.
       std::vector<double> xp(static_cast<std::size_t>(spmv::padded_x_size(B)), 7.0);
       std::copy(x.begin(), x.end(), xp.begin());
 
-      const auto run = [&](auto kernel, bool& ok, const char* kernel_name, const char* exercise) {
+      const auto run = [&](auto kernel, const char* kernel_name) {
         const std::pair<omp_sched_t, int> schedules[] = {{omp_sched_static, 0}, {omp_sched_dynamic, 1}};
         for (const auto& [kind, chunk] : schedules) {
           omp_set_schedule(kind, chunk);
           for (int threads : {1, 3, 8}) {
             omp_set_num_threads(threads);
             std::vector<double> got(static_cast<std::size_t>(spmv::padded_y_size(B)), -1.0);
-            try {
-              kernel(B, xp, got);
-            } catch (const std::logic_error& error) {
-              if (!not_implemented(error)) {
-                throw;
-              }
-              std::cout << "SKIP " << kernel_name << ": not implemented yet (M3 exercise " << exercise << ")\n";
-              ok = false;
-              return;
-            }
+            kernel(B, xp, got);
             for (std::size_t i = 0; i < got.size(); ++i) {
               const double expected = i < want.size() ? want[i] : 0.0;
               const double scale = i < row_scale.size() ? row_scale[i] : 1.0;
@@ -658,12 +618,8 @@ void test_bcsr() {
           }
         }
       };
-      if (generic_ok) {
-        run(spmv::bcsr_spmv, generic_ok, "bcsr_spmv", "B");
-      }
-      if (unrolled_ok) {
-        run(spmv::bcsr_spmv_unrolled, unrolled_ok, "bcsr_spmv_unrolled", "C");
-      }
+      run(spmv::bcsr_spmv, "bcsr_spmv");
+      run(spmv::bcsr_spmv_unrolled, "bcsr_spmv_unrolled");
     }
   }
 
@@ -779,21 +735,11 @@ void test_reorder_helpers() {
   EXPECT(!spmv::is_permutation({0, 0, 1, 2}, 4));
 }
 
-// M5 exercise A. Skips until rcm_order is written.
 void test_rcm() {
   const int side = 12;
   const spmv::CsrMatrix grid = grid_laplacian(side);
   const spmv::CsrMatrix shuffled = spmv::permute_symmetric(grid, spmv::random_order(grid.nrows, 3));
-  std::vector<int32_t> order;
-  try {
-    order = spmv::rcm_order(spmv::symmetric_graph(shuffled));
-  } catch (const std::logic_error& error) {
-    if (std::string(error.what()).find("not implemented") == std::string::npos) {
-      throw;
-    }
-    std::cout << "SKIP rcm_order: not implemented yet (M5 exercise A)\n";
-    return;
-  }
+  const std::vector<int32_t> order = spmv::rcm_order(spmv::symmetric_graph(shuffled));
   if (!spmv::is_permutation(order, shuffled.nrows)) {
     fail("rcm_order: result is not a permutation of 0 .. n-1");
     return;
@@ -822,29 +768,10 @@ void test_rcm() {
   }
 }
 
-// Runs f; returns false and prints SKIP if f throws "not implemented".
-template <typename F>
-bool written(const char* name, const char* exercise, F f) {
-  try {
-    f();
-  } catch (const std::logic_error& error) {
-    if (std::string(error.what()).find("not implemented") == std::string::npos) {
-      throw;
-    }
-    std::cout << "SKIP " << name << ": not implemented yet (" << exercise << ")\n";
-    return false;
-  }
-  return true;
-}
-
-// M5 exercise C. Skips until degree_order is written.
 void test_degree() {
   // tiny.mtx: edges 0-1, 0-2, 2-3, so degrees 2, 1, 2, 1.
   const spmv::Graph g = spmv::symmetric_graph(load_fixture("tiny.mtx"));
-  std::vector<int32_t> order;
-  if (!written("degree_order", "M5 exercise C", [&] { order = spmv::degree_order(g); })) {
-    return;
-  }
+  const std::vector<int32_t> order = spmv::degree_order(g);
   if (order != std::vector<int32_t>{0, 2, 1, 3}) {
     fail("degree_order(tiny): want 0 2 1 3 (decreasing degree, ties by index)");
   }
@@ -853,19 +780,16 @@ void test_degree() {
   }
 }
 
-// M5 exercise D. Skips without METIS or until gp_order is written.
+// Skipped when built without METIS.
 void test_gp() {
   if (!spmv::have_metis()) {
-    std::cout << "SKIP gp_order: built without METIS (M5 exercise D)\n";
+    std::cout << "SKIP gp_order: built without METIS\n";
     return;
   }
   const int side = 12;
   const spmv::CsrMatrix shuffled = spmv::permute_symmetric(grid_laplacian(side), spmv::random_order(144, 3));
   const spmv::Graph g = spmv::symmetric_graph(shuffled);
-  std::vector<int32_t> order;
-  if (!written("gp_order", "M5 exercise D", [&] { order = spmv::gp_order(g, 4); })) {
-    return;
-  }
+  const std::vector<int32_t> order = spmv::gp_order(g, 4);
   if (!spmv::is_permutation(order, shuffled.nrows)) {
     fail("gp_order: result is not a permutation of 0 .. n-1");
     return;
@@ -885,7 +809,6 @@ void test_gp() {
   }
 }
 
-// M5 exercise E (optional). Skips until gray_order is written.
 void test_gray() {
   // 6x6, columns 0..5 fall in segments 0, 10, 21, 32, 42, 53.
   // Rows: {5} {0} {0,1} {1} {5} {2,3}.
@@ -896,10 +819,7 @@ void test_gray() {
   A.col_idx = {5, 0, 0, 1, 1, 5, 2, 3};
   A.values.assign(A.col_idx.size(), 1.0);
   A.nnz = static_cast<int64_t>(A.col_idx.size());
-  std::vector<int32_t> order;
-  if (!written("gray_order", "M5 exercise E", [&] { order = spmv::gray_order(A); })) {
-    return;
-  }
+  const std::vector<int32_t> order = spmv::gray_order(A);
   // Signatures 1<<53, 1, 1|1<<10, 1<<10, 1<<53, 1<<21|1<<32; inverse Gray codes
   // put {0} first, then {0,1} before {1} (Gray neighbors), rows 0 and 4 tie.
   if (order != std::vector<int32_t>{1, 2, 3, 5, 0, 4}) {

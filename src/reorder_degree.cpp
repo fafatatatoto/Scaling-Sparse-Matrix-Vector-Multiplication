@@ -1,4 +1,4 @@
-// M5 exercise C: degree order. See docs/m5_exercises.md.
+// Degree order.
 #include "reorder.hpp"
 
 #include <algorithm>
