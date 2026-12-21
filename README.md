@@ -17,8 +17,8 @@ Goals and milestones are in [docs/goals.md](docs/goals.md). The kernel, byte mod
 | M1 serial CSR + roofline | Is SpMV memory-bound on this machine? | done |
 | M2 OpenMP row-parallel | Why does adding cores stop helping? | done |
 | M3 register blocking | Once bandwidth is saturated, does reading less data help? | done |
-| M4 MPI 1D row / 1D column / 2D | How much does each partitioning pay in communication? | next |
-| M5 graph partitioning | Does reordering reduce off-block nonzeros and communication? | planned |
+| M4 MPI 1D row / 1D column / 2D | How much does each partitioning pay in communication? | done |
+| M5 reordering | Which reordering (RCM, degree, METIS graph partitioning, Gray) cuts communication and improves x reuse, and is its preprocessing worth it? | in progress |
 
 ## Build
 
@@ -32,6 +32,10 @@ ctest --test-dir build --output-on-failure
 ```
 
 M4 needs MPI (`sudo apt install openmpi-bin libopenmpi-dev`). Without it, `spmv_mpi` and `test_mpi` are skipped and the rest still builds.
+
+M5's graph-partitioning order needs METIS (`sudo apt install libmetis-dev`, or see [docs/m5_exercises.md](docs/m5_exercises.md) for a no-sudo install). Without it, `--reorder gp` is unavailable and everything else builds.
+
+To run M5 on Georgia Tech's PACE cluster (Slurm), see [docs/pace.md](docs/pace.md).
 
 Performance numbers come from Release only (`-O3 -march=native`, no `-ffast-math`, no LTO).
 

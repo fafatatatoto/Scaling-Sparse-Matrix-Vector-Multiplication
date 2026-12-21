@@ -174,3 +174,24 @@ cpu,llc_bytes,peak_isa,peak_gflops,stream_gbps,stream_n,stream_bytes,peak_median
 A sample is a batch of steps between two barriers. `time_s` is the batch wall time over the batch size, maximum over ranks. `compute_s` and `comm_s` are the per-step sums of the `timed()` sections, each the maximum over ranks, so they need not add up to `time_s`. `comm_s` includes waiting in a collective for slower ranks. The reported sample is the median by `time_s`. `local_nnz_imbalance` is max local nnz / (nnz / ranks).
 
 CSV columns: `matrix,nrows,ncols,nnz,scheme,ranks,grid,iters,samples,time_s,compute_s,comm_s,gflops,max_local_nnz,local_nnz_imbalance`.
+
+## Reordering (M5)
+
+`--reorder` in `spmv_mpi` permutes rows and columns the same way (`B[i][j] = A[order[i]][order[j]]`) before the split: `none`, `rcm` (reverse Cuthill-McKee on the symmetrized pattern), `random` (a fixed shuffle, seed 12345), `random_rcm` (shuffle, then RCM), `degree` (decreasing degree), `gp` (METIS k-way partition into `--parts` parts, default the rank count; needs a build with METIS), or `gray` (rows sorted by the inverse Gray code of a 64-segment column signature). Rank 0 computes the order and broadcasts it; every rank applies it. With 1 rank there is no communication, so `compute_s` measures the effect of the order on `x` reuse alone. The `row_halo` scheme is the 1D row split, but it receives only the `x` entries its rows use (`MPI_Alltoallv`) instead of all of `x`.
+
+Locality columns appended to the M4 CSV, computed from the reordered matrix for the run's rank count:
+
+```
+reorder              none, rcm, random, random_rcm, degree, gp, gray
+bandwidth            max |i - j| over stored entries
+off_block_fraction   share of nonzeros whose row and column fall in different block_range blocks
+max_halo, total_halo distinct off-rank columns per rank's rows (max and sum over ranks):
+                     the x entries row_halo receives
+parts                parts given to gp (the rank count unless --parts; unused by other orders)
+reorder_s            rank 0's wall time to compute the order (including the graph build)
+                     and permute the matrix; about 0 for none
+```
+
+`plot_m5.py` reports `breakeven_spmvs = reorder_s / (time_s of none - time_s of this order)` at the same rank count (`row_halo` if run, else `row`): the number of SpMVs after which the reordering has paid for itself. It is empty when the order is not faster.
+
+The M5 header differs from the M4 one, so M5 writes `results/m5.csv`; do not append M5 rows to `results/m4.csv`.

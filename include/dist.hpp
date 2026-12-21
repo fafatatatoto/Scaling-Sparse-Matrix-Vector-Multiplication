@@ -32,4 +32,7 @@ struct Grid {
 
 Grid grid_shape(int p);
 
+// Which of `parts` block_range pieces index j falls in (the inverse of block_range).
+int owner_of(int64_t j, int64_t n, int parts);
+
 }  // namespace spmv

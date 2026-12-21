@@ -14,7 +14,7 @@
 
 namespace spmv {
 
-enum class Scheme { row, col, grid2d };
+enum class Scheme { row, col, grid2d, row_halo };
 
 const char* to_string(Scheme scheme);
 
@@ -39,6 +39,7 @@ void timed(double& total, F&& work) {
 //   scheme   this rank's block of A                 x_owned (input)          y_owned (output)
 //   row      rows block_range(n,p,rank), all cols   block_range(m,p,rank)    block_range(n,p,rank)
 //   col      all rows, cols block_range(m,p,rank)   block_range(m,p,rank)    block_range(n,p,rank)
+//   row_halo same as row (M5: receives only the x entries its rows use)
 //   grid2d   rows block_range(n,pr,my_row),         grid row 0 only:         grid col 0 only:
 //            cols block_range(m,pc,my_col)          block_range(m,pc,my_col) block_range(n,pr,my_row)
 //
@@ -73,6 +74,17 @@ struct DistSpmv {
   std::vector<double> y_work;
   std::vector<int> counts;
   std::vector<int> displs;
+
+  // row_halo (M5): the halo exchange plan, built once in setup_row_halo.
+  // Indexed by rank q; counts and displs are what MPI_Alltoallv takes.
+  std::vector<int> send_counts;   // how many of my x entries rank q needs
+  std::vector<int> send_displs;   // where q's part starts in send_idx / send_buf
+  std::vector<int32_t> send_idx;  // which entries: positions inside my x (0 = x_owned.begin)
+  std::vector<int> recv_counts;   // how many x entries I need from rank q
+  std::vector<int> recv_displs;
+  std::vector<int32_t> recv_idx;  // which entries: global column index, where it goes in x_work
+  std::vector<double> send_buf;
+  std::vector<double> recv_buf;
 };
 
 // Fills the fields above the "your setup" line, then calls setup_row,
@@ -93,5 +105,8 @@ void setup_col(const CsrMatrix& A, DistSpmv& d);
 void step_col(DistSpmv& d, std::span<const double> x, std::span<double> y, Timers& t);
 void setup_grid2d(const CsrMatrix& A, DistSpmv& d);
 void step_grid2d(DistSpmv& d, std::span<const double> x, std::span<double> y, Timers& t);
+// M5 exercise B: 1D row with a halo exchange instead of Allgatherv.
+void setup_row_halo(const CsrMatrix& A, DistSpmv& d);
+void step_row_halo(DistSpmv& d, std::span<const double> x, std::span<double> y, Timers& t);
 
 }  // namespace spmv

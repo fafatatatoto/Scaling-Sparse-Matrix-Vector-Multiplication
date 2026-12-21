@@ -52,6 +52,8 @@ Lecture 12 的理想情況是：reorder 之後，非零元幾乎都在對角區�
 
 要交的東西：reorder 前後，區塊外的非零元佔多少，以及 M4 的通信時間變了多少。
 
+再往前一步：比較幾種排列（RCM、degree、METIS graph partitioning、Gray），除了通訊，也看 1 個 rank 時 x 的重用有沒有變好，以及排列本身要花多少時間、跑幾次 SpMV 才能賺回來。這跟 Islam, Xu, Dai, Buluç（SC '25）在 SpGEMM 上問的是同一個問題，M5 在 SpMV 上回答。
+
 ## 做到哪裡可以放履歷
 
 M2 和 M3 做完，就可以寫共享記憶體上的 SpMV：為什麼慢、加核心為什麼會停、什麼時候少讀資料真的有用。

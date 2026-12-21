@@ -38,6 +38,20 @@ CsrMatrix extract_block(const CsrMatrix& A, Range rows, Range cols) {
   return B;
 }
 
+int owner_of(int64_t j, int64_t n, int parts) {
+  if (j < 0 || j >= n || parts < 1) {
+    throw std::invalid_argument("owner_of: need 0 <= j < n and parts >= 1");
+  }
+  // The first r pieces have q + 1 items, the rest q.
+  const int64_t q = n / parts;
+  const int64_t r = n % parts;
+  const int64_t big = r * (q + 1);
+  if (j < big) {
+    return static_cast<int>(j / (q + 1));
+  }
+  return static_cast<int>(r + (j - big) / q);
+}
+
 Grid grid_shape(int p) {
   if (p < 1) {
     throw std::invalid_argument("grid_shape: p must be >= 1");

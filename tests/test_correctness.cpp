@@ -4,6 +4,7 @@
 #include "dense.hpp"
 #include "dist.hpp"
 #include "mm_io.hpp"
+#include "reorder.hpp"
 #include "source_dir.hpp"
 #include "spmv.hpp"
 #include "stream.hpp"
@@ -711,6 +712,201 @@ void test_dist_helpers() {
   EXPECT(total == A.nnz);
 }
 
+// 2D grid Laplacian side x side (5-point stencil): bandwidth `side` in natural order.
+spmv::CsrMatrix grid_laplacian(int side) {
+  spmv::CsrMatrix A;
+  const int64_t n = static_cast<int64_t>(side) * side;
+  A.nrows = n;
+  A.ncols = n;
+  A.row_ptr.push_back(0);
+  for (int64_t v = 0; v < n; ++v) {
+    const int64_t r = v / side;
+    const int64_t c = v % side;
+    for (int64_t u : {v - side, v - 1, v, v + 1, v + side}) {
+      const bool ok = u >= 0 && u < n && (u == v - 1 ? c > 0 : true) && (u == v + 1 ? c < side - 1 : true) &&
+                      (u == v - side ? r > 0 : true);
+      if (ok) {
+        A.col_idx.push_back(static_cast<int32_t>(u));
+        A.values.push_back(u == v ? 4.0 : -1.0);
+      }
+    }
+    A.row_ptr.push_back(static_cast<int64_t>(A.col_idx.size()));
+  }
+  A.nnz = static_cast<int64_t>(A.col_idx.size());
+  return A;
+}
+
+void test_reorder_helpers() {
+  // owner_of inverts block_range.
+  for (int64_t n : {1, 5, 10, 17}) {
+    for (int p : {1, 2, 3, 4, 7, 20}) {
+      for (int r = 0; r < p; ++r) {
+        const spmv::Range range = spmv::block_range(n, p, r);
+        for (int64_t j = range.begin; j < range.end; ++j) {
+          if (spmv::owner_of(j, n, p) != r) {
+            fail("owner_of(" + std::to_string(j) + ", " + std::to_string(n) + ", " + std::to_string(p) + ")");
+          }
+        }
+      }
+    }
+  }
+
+  // tiny.mtx (0-based): (0,0) (0,1) (1,1) (2,0) (2,3) (3,3). Edges 0-1, 0-2, 2-3.
+  const spmv::CsrMatrix A = load_fixture("tiny.mtx");
+  const spmv::Graph g = spmv::symmetric_graph(A);
+  EXPECT((g.ptr == std::vector<int64_t>{0, 2, 3, 5, 6}));
+  EXPECT((g.adj == std::vector<int32_t>{1, 2, 0, 0, 3, 2}));
+  EXPECT_CLOSE(spmv::off_block_fraction(A, 2), 1.0 / 6.0);  // only (2,0) crosses
+  EXPECT((spmv::halo_counts(A, 2) == std::vector<int64_t>{0, 1}));
+  EXPECT(spmv::bandwidth(A) == 2);
+
+  // Permuting both sides: (P A P^T)(P x) = P (A x), for a random order.
+  const std::vector<int32_t> order = spmv::random_order(A.nrows, 7);
+  EXPECT(spmv::is_permutation(order, A.nrows));
+  const spmv::CsrMatrix B = spmv::permute_symmetric(A, order);
+  std::vector<double> x(4), px(4);
+  for (int i = 0; i < 4; ++i) {
+    x[static_cast<std::size_t>(i)] = 1.0 + i;
+  }
+  for (int i = 0; i < 4; ++i) {
+    px[static_cast<std::size_t>(i)] = x[static_cast<std::size_t>(order[static_cast<std::size_t>(i)])];
+  }
+  const std::vector<double> y = multiply(A, x);
+  const std::vector<double> py = multiply(B, px);
+  for (int i = 0; i < 4; ++i) {
+    EXPECT_CLOSE(py[static_cast<std::size_t>(i)], y[static_cast<std::size_t>(order[static_cast<std::size_t>(i)])]);
+  }
+  EXPECT(!spmv::is_permutation({0, 0, 1, 2}, 4));
+}
+
+// M5 exercise A. Skips until rcm_order is written.
+void test_rcm() {
+  const int side = 12;
+  const spmv::CsrMatrix grid = grid_laplacian(side);
+  const spmv::CsrMatrix shuffled = spmv::permute_symmetric(grid, spmv::random_order(grid.nrows, 3));
+  std::vector<int32_t> order;
+  try {
+    order = spmv::rcm_order(spmv::symmetric_graph(shuffled));
+  } catch (const std::logic_error& error) {
+    if (std::string(error.what()).find("not implemented") == std::string::npos) {
+      throw;
+    }
+    std::cout << "SKIP rcm_order: not implemented yet (M5 exercise A)\n";
+    return;
+  }
+  if (!spmv::is_permutation(order, shuffled.nrows)) {
+    fail("rcm_order: result is not a permutation of 0 .. n-1");
+    return;
+  }
+  // A shuffled 12x12 grid has bandwidth near n; RCM should bring it back near side.
+  const int64_t band = spmv::bandwidth(spmv::permute_symmetric(shuffled, order));
+  if (band > 2 * side) {
+    fail("rcm_order: bandwidth of a shuffled 12x12 grid after RCM is " + std::to_string(band) +
+         ", want <= 24 (shuffled: " + std::to_string(spmv::bandwidth(shuffled)) + ")");
+  }
+
+  // Several components and an isolated vertex: every vertex must still appear once.
+  spmv::CsrMatrix parts;
+  parts.nrows = 7;
+  parts.ncols = 7;
+  parts.row_ptr = {0, 2, 4, 5, 7, 9, 10, 11};  // {0,1} {2} {3,4} {5} {6}, plus diagonals
+  parts.col_idx = {0, 1, 0, 1, 2, 3, 4, 3, 4, 5, 6};
+  parts.values.assign(parts.col_idx.size(), 1.0);
+  parts.nnz = static_cast<int64_t>(parts.col_idx.size());
+  if (!spmv::is_permutation(spmv::rcm_order(spmv::symmetric_graph(parts)), 7)) {
+    fail("rcm_order: misses or repeats vertices when the graph has several components");
+  }
+  // Empty graph.
+  if (!spmv::rcm_order(spmv::symmetric_graph(spmv::CsrMatrix{0, 0, 0, {0}, {}, {}})).empty()) {
+    fail("rcm_order: an empty graph must give an empty order");
+  }
+}
+
+// Runs f; returns false and prints SKIP if f throws "not implemented".
+template <typename F>
+bool written(const char* name, const char* exercise, F f) {
+  try {
+    f();
+  } catch (const std::logic_error& error) {
+    if (std::string(error.what()).find("not implemented") == std::string::npos) {
+      throw;
+    }
+    std::cout << "SKIP " << name << ": not implemented yet (" << exercise << ")\n";
+    return false;
+  }
+  return true;
+}
+
+// M5 exercise C. Skips until degree_order is written.
+void test_degree() {
+  // tiny.mtx: edges 0-1, 0-2, 2-3, so degrees 2, 1, 2, 1.
+  const spmv::Graph g = spmv::symmetric_graph(load_fixture("tiny.mtx"));
+  std::vector<int32_t> order;
+  if (!written("degree_order", "M5 exercise C", [&] { order = spmv::degree_order(g); })) {
+    return;
+  }
+  if (order != std::vector<int32_t>{0, 2, 1, 3}) {
+    fail("degree_order(tiny): want 0 2 1 3 (decreasing degree, ties by index)");
+  }
+  if (!spmv::degree_order(spmv::symmetric_graph(spmv::CsrMatrix{0, 0, 0, {0}, {}, {}})).empty()) {
+    fail("degree_order: an empty graph must give an empty order");
+  }
+}
+
+// M5 exercise D. Skips without METIS or until gp_order is written.
+void test_gp() {
+  if (!spmv::have_metis()) {
+    std::cout << "SKIP gp_order: built without METIS (M5 exercise D)\n";
+    return;
+  }
+  const int side = 12;
+  const spmv::CsrMatrix shuffled = spmv::permute_symmetric(grid_laplacian(side), spmv::random_order(144, 3));
+  const spmv::Graph g = spmv::symmetric_graph(shuffled);
+  std::vector<int32_t> order;
+  if (!written("gp_order", "M5 exercise D", [&] { order = spmv::gp_order(g, 4); })) {
+    return;
+  }
+  if (!spmv::is_permutation(order, shuffled.nrows)) {
+    fail("gp_order: result is not a permutation of 0 .. n-1");
+    return;
+  }
+  // A good 4-way cut of a 12x12 grid cuts about 24 edges: 48 of 672 entries (0.07). Shuffled: about 0.6.
+  const double off = spmv::off_block_fraction(spmv::permute_symmetric(shuffled, order), 4);
+  if (off > 0.2) {
+    fail("gp_order: off_block_fraction of a shuffled 12x12 grid with 4 parts is " + std::to_string(off) +
+         ", want <= 0.2 (shuffled: " + std::to_string(spmv::off_block_fraction(shuffled, 4)) + ")");
+  }
+  std::vector<int32_t> identity(144);
+  for (int32_t i = 0; i < 144; ++i) {
+    identity[static_cast<std::size_t>(i)] = i;
+  }
+  if (spmv::gp_order(g, 1) != identity) {
+    fail("gp_order: nparts = 1 must return the identity");
+  }
+}
+
+// M5 exercise E (optional). Skips until gray_order is written.
+void test_gray() {
+  // 6x6, columns 0..5 fall in segments 0, 10, 21, 32, 42, 53.
+  // Rows: {5} {0} {0,1} {1} {5} {2,3}.
+  spmv::CsrMatrix A;
+  A.nrows = 6;
+  A.ncols = 6;
+  A.row_ptr = {0, 1, 2, 4, 5, 6, 8};
+  A.col_idx = {5, 0, 0, 1, 1, 5, 2, 3};
+  A.values.assign(A.col_idx.size(), 1.0);
+  A.nnz = static_cast<int64_t>(A.col_idx.size());
+  std::vector<int32_t> order;
+  if (!written("gray_order", "M5 exercise E", [&] { order = spmv::gray_order(A); })) {
+    return;
+  }
+  // Signatures 1<<53, 1, 1|1<<10, 1<<10, 1<<53, 1<<21|1<<32; inverse Gray codes
+  // put {0} first, then {0,1} before {1} (Gray neighbors), rows 0 and 4 tie.
+  if (order != std::vector<int32_t>{1, 2, 3, 5, 0, 4}) {
+    fail("gray_order: want 1 2 3 5 0 4 (see the comment in test_gray)");
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -736,6 +932,11 @@ int main() {
   test_stream_read();
   test_block_stats();
   test_dist_helpers();
+  test_reorder_helpers();
+  test_rcm();
+  test_degree();
+  test_gp();
+  test_gray();
   test_bcsr();
 
   if (g_failed != 0) {

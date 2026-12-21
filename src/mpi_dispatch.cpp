@@ -13,6 +13,8 @@ const char* to_string(Scheme scheme) {
       return "col";
     case Scheme::grid2d:
       return "2d";
+    case Scheme::row_halo:
+      return "row_halo";
   }
   return "unknown";
 }
@@ -33,6 +35,13 @@ DistSpmv setup(const CsrMatrix& A, Scheme scheme, MPI_Comm comm) {
       d.x_owned = block_range(A.ncols, d.size, d.rank);
       d.y_owned = block_range(A.nrows, d.size, d.rank);
       setup_row(A, d);
+      break;
+    case Scheme::row_halo:
+      d.pr = 1;
+      d.pc = d.size;
+      d.x_owned = block_range(A.ncols, d.size, d.rank);
+      d.y_owned = block_range(A.nrows, d.size, d.rank);
+      setup_row_halo(A, d);
       break;
     case Scheme::col:
       d.pr = 1;
@@ -70,6 +79,8 @@ void step(DistSpmv& d, std::span<const double> x, std::span<double> y, Timers& t
       return step_col(d, x, y, t);
     case Scheme::grid2d:
       return step_grid2d(d, x, y, t);
+    case Scheme::row_halo:
+      return step_row_halo(d, x, y, t);
   }
 }
 

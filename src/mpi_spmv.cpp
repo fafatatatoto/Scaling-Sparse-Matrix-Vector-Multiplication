@@ -97,4 +97,66 @@ void step_grid2d(DistSpmv& d, std::span<const double> x, std::span<double> y, Ti
   });
 }
 
+// ---- M5 exercise B: 1D row with a halo exchange -----------------------------
+// See docs/m5_exercises.md. The plan fields (send_* / recv_*) are described in
+// include/mpi_spmv.hpp; owner_of(j, n, p) tells which rank owns x[j].
+
+void setup_row_halo(const CsrMatrix& A, DistSpmv& d) {
+  d.local = extract_block(A, d.y_owned, {0, A.ncols});
+  d.x_work.assign(static_cast<std::size_t>(A.ncols), 0.0);
+
+  // Columns my rows use that another rank owns, sorted and unique. Owners are
+  // increasing in j, so this list is already grouped by owner.
+  d.recv_idx.clear();
+  for (const int32_t j : d.local.col_idx) {
+    if (j < d.x_owned.begin || j >= d.x_owned.end) {
+      d.recv_idx.push_back(j);
+    }
+  }
+  std::sort(d.recv_idx.begin(), d.recv_idx.end());
+  d.recv_idx.erase(std::unique(d.recv_idx.begin(), d.recv_idx.end()), d.recv_idx.end());
+
+  d.recv_counts.assign(static_cast<std::size_t>(d.size), 0);
+  for (const int32_t j : d.recv_idx) {
+    ++d.recv_counts[static_cast<std::size_t>(owner_of(j, A.ncols, d.size))];
+  }
+  d.recv_displs.assign(static_cast<std::size_t>(d.size), 0);
+  for (int q = 1; q < d.size; ++q) {
+    d.recv_displs[q] = d.recv_displs[q - 1] + d.recv_counts[q - 1];
+  }
+
+  // Tell each owner which of its entries I need: first how many, then which.
+  d.send_counts.assign(static_cast<std::size_t>(d.size), 0);
+  MPI_Alltoall(d.recv_counts.data(), 1, MPI_INT, d.send_counts.data(), 1, MPI_INT, d.comm);
+  d.send_displs.assign(static_cast<std::size_t>(d.size), 0);
+  for (int q = 1; q < d.size; ++q) {
+    d.send_displs[q] = d.send_displs[q - 1] + d.send_counts[q - 1];
+  }
+  const int nsend = d.size > 0 ? d.send_displs[d.size - 1] + d.send_counts[d.size - 1] : 0;
+  d.send_idx.assign(static_cast<std::size_t>(nsend), 0);
+  MPI_Alltoallv(d.recv_idx.data(), d.recv_counts.data(), d.recv_displs.data(), MPI_INT32_T, d.send_idx.data(),
+                d.send_counts.data(), d.send_displs.data(), MPI_INT32_T, d.comm);
+  for (int32_t& j : d.send_idx) {
+    j -= static_cast<int32_t>(d.x_owned.begin);  // global column -> position in my x
+  }
+
+  d.send_buf.assign(d.send_idx.size(), 0.0);
+  d.recv_buf.assign(d.recv_idx.size(), 0.0);
+}
+
+void step_row_halo(DistSpmv& d, std::span<const double> x, std::span<double> y, Timers& t) {
+  timed(t.comm_s, [&] {
+    for (std::size_t k = 0; k < d.send_idx.size(); ++k) {
+      d.send_buf[k] = x[static_cast<std::size_t>(d.send_idx[k])];
+    }
+    MPI_Alltoallv(d.send_buf.data(), d.send_counts.data(), d.send_displs.data(), MPI_DOUBLE, d.recv_buf.data(),
+                  d.recv_counts.data(), d.recv_displs.data(), MPI_DOUBLE, d.comm);
+    for (std::size_t k = 0; k < d.recv_idx.size(); ++k) {
+      d.x_work[static_cast<std::size_t>(d.recv_idx[k])] = d.recv_buf[k];
+    }
+    std::copy(x.begin(), x.end(), d.x_work.begin() + d.x_owned.begin);
+  });
+  timed(t.compute_s, [&] { csr_spmv(d.local, d.x_work, y); });
+}
+
 }  // namespace spmv

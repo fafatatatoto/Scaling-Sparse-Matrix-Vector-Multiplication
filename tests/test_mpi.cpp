@@ -2,6 +2,7 @@
 // Each scheme prints SKIP until its setup and step are written.
 #include "mm_io.hpp"
 #include "mpi_spmv.hpp"
+#include "reorder.hpp"
 #include "source_dir.hpp"
 #include "spmv.hpp"
 
@@ -72,6 +73,20 @@ bool test_scheme(spmv::Scheme scheme, const std::string& name, const spmv::CsrMa
          std::to_string(A.nnz) + " (blocks overlap or miss entries)");
   }
 
+  // row_halo: the receive plan must match the model's halo size for this rank.
+  if (scheme == spmv::Scheme::row_halo) {
+    long long planned = 0;
+    for (int c : d.recv_counts) {
+      planned += c;
+    }
+    const int64_t want = spmv::halo_counts(A, d.size)[static_cast<std::size_t>(d.rank)];
+    if (planned != want || static_cast<long long>(d.recv_idx.size()) != want) {
+      fail(label + ": plans to receive " + std::to_string(planned) + " x entries (recv_idx has " +
+           std::to_string(d.recv_idx.size()) + "), but its rows use " + std::to_string(want) +
+           " columns outside x_owned");
+    }
+  }
+
   std::vector<double> x(static_cast<std::size_t>(A.ncols));
   for (std::size_t j = 0; j < x.size(); ++j) {
     x[j] = 1.0 + 0.25 * static_cast<double>(j % 17);
@@ -135,9 +150,11 @@ int main(int argc, char** argv) {
   matrices.emplace_back("random 64x64", random_csr(64, 64, 0.3, 2));
   matrices.emplace_back("random 1x9", random_csr(1, 9, 0.5, 3));  // fewer rows than ranks
   matrices.emplace_back("random 20x20 empty", random_csr(20, 20, 0.0, 4));
+  matrices.emplace_back("random 40x40 sparse", random_csr(40, 40, 0.04, 5));  // some ranks need nothing
 
   try {
-    for (spmv::Scheme scheme : {spmv::Scheme::row, spmv::Scheme::col, spmv::Scheme::grid2d}) {
+    for (spmv::Scheme scheme :
+         {spmv::Scheme::row, spmv::Scheme::col, spmv::Scheme::grid2d, spmv::Scheme::row_halo}) {
       for (const auto& [name, A] : matrices) {
         if (!test_scheme(scheme, name, A)) {
           break;
