@@ -1,4 +1,4 @@
-# Sparse Matrix-Vector Multiplication: From Roofline to Matrix Reordering
+# Sparse Matrix-Vector Multiplication
 
 This project studies the performance of sparse matrix-vector multiplication (SpMV), `y = Ax`. It starts from a serial CSR kernel, extends it to distributed-memory SpMV with MPI, and then applies matrix reordering.
 
@@ -52,15 +52,17 @@ All results come from one node of Georgia Tech's PACE ICE cluster: two AMD EPYC 
 
 ### 1. Serial SpMV
 
-The arithmetic intensity of the test matrices is between 0.08 and 0.16 flop/byte, and the measured single-core peak is 57.5 Gflop/s. SpMV reaches 1.8 Gflop/s on the matrices larger than one 32 MiB L3 slice (pdb1HYS, consph, cant) and about 3.5 Gflop/s on those that fit in it (bcsstk17, mac_econ_fwd500, cage12). scircuit also fits but reaches only 1.8 Gflop/s.
+The arithmetic intensity of the test matrices is between 0.08 and 0.16 flop/byte. One core reaches 55 Gflop/s on a compute-bound loop and reads from memory at 16 GB/s. SpMV reaches 1.8 Gflop/s on the matrices larger than one 32 MiB L3 slice (pdb1HYS, consph, cant) and about 3.5 Gflop/s on those that fit in it (bcsstk17, mac_econ_fwd500, cage12). scircuit also fits but reaches only 1.8 Gflop/s.
 
-![Serial roofline](plots/roofline_pace.png)
+![Serial SpMV on the roofline](plots/readme_roofline.png)
 
 ### 2. OpenMP
 
 On the finite-element matrices (pdb1HYS, consph, cant), static scheduling runs about 3 times faster than dynamic scheduling at 16 threads, and `dynamic,1` is the slowest. With static scheduling each thread works on the same rows in every SpMV. On matrices with uneven row lengths, the partition with equal nonzeros per thread helps: cage12 runs 1.4 times faster than with static scheduling at 64 threads.
 
-Above 16 threads the speedup exceeds the thread count (76× for consph at 64 threads), because each thread's share of the matrix fits in the aggregate L3 cache. The bandwidth measurement used to bound these curves is being repeated, so the comparison with memory bandwidth is not shown yet.
+The figure compares SpMV with the memory bandwidth measured on the same cores. The SpMV curve is the minimum traffic of the kernel (matrix, `x` read once, `y`) divided by its run time. Up to 4 threads, all on one NUMA domain, it reaches 84–95% of the measured bandwidth, so the kernel is memory-bound. From 8 threads on it exceeds the bandwidth, which is possible only if part of the data comes from cache: each thread's share of the matrix shrinks until it fits in the L3 slices of the cores in use. This is also why the speedup at 64 threads exceeds the thread count (76× for consph).
+
+![OpenMP SpMV against memory bandwidth](plots/readme_openmp.png)
 
 ### 3. Register blocking
 
@@ -68,9 +70,9 @@ With the unrolled kernel and 3×3 blocks, pdb1HYS and cant run 1.5 to 1.9 times 
 
 ### 4. MPI
 
-For the banded finite-element matrices, the 1D row partition is the fastest: cant runs in 0.57 ms on 16 processes, 8 times faster than on 1 process. The 2D partition is slow on these matrices at 4 processes, because the nonzeros lie near the diagonal and the off-diagonal blocks are almost empty: the busiest process holds about twice the average number of nonzeros. On scircuit, mac_econ_fwd500, and cage12, the 2D partition becomes the fastest at 8 and 16 processes.
+For the banded finite-element matrices, the 1D row partition is the fastest. Among them, cant runs in 0.57 ms on 16 processes, 8 times faster than on 1 process. The 2D partition is slow on these matrices at 4 processes, because the nonzeros lie near the diagonal and the non-diagonal blocks are almost empty, where the busiest process holds about twice the average number of nonzeros. On scircuit, mac_econ_fwd500, and cage12, the 2D partition becomes the fastest at 8 and 16 processes.
 
-![MPI time per SpMV](plots/m4_pace_time.png)
+![Time per SpMV for each MPI partition](plots/readme_mpi.png)
 
 ### 5. Matrix reordering
 
@@ -88,16 +90,14 @@ For the banded finite-element matrices, the 1D row partition is the fastest: can
 
 The reordering time includes building the graph and permuting the matrix, measured on one process.
 
-![Large matrices, 1 process](plots/m5_pace_large_single.png)
-
-![Large matrices, communication time](plots/m5_pace_large_comm.png)
+![Speedup of each reordering on the large matrices](plots/readme_reorder.png)
 
 ## Build
 
 Requirements: CMake 3.16, a C++20 compiler with OpenMP, and optionally MPI and METIS.
 
 ```bash
-sudo apt install openmpi-bin libopenmpi-dev libmetis-dev   # optional
+sudo apt install openmpi-bin libopenmpi-dev libmetis-dev  # optional
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j
 ctest --test-dir build --output-on-failure
@@ -108,9 +108,9 @@ Without MPI, `spmv_mpi` and its tests are skipped. Without METIS, graph partitio
 ## Run
 
 ```bash
-bash scripts/download_matrices.sh          # SuiteSparse matrices into data/
-./build/spmv --machine                     # peak flop/s and memory bandwidth
-./build/spmv data/cant.mtx --check         # serial CSR, checked against a reference
+bash scripts/download_matrices.sh  # SuiteSparse matrices into data/
+./build/spmv --machine  # peak flop/s and memory bandwidth
+./build/spmv data/cant.mtx --check  # serial CSR, checked against a reference
 ./build/spmv data/cant.mtx --omp --threads 4
 ./build/spmv data/cant.mtx --bcsr 2x2 --unrolled
 mpirun -np 4 ./build/spmv_mpi data/cant.mtx --scheme row_halo --reorder rcm
@@ -125,6 +125,7 @@ Each script below runs one set of experiments and writes CSV files to `results/`
 | `scripts/run_m3.sh` | register blocking |
 | `scripts/run_m4.sh` | MPI partitioning schemes |
 | `scripts/run_m5.sh` | matrix reordering |
+| `scripts/plot_readme.py` | the figures in this README, from the PACE results |
 
 To run them on PACE with Slurm, see [docs/pace.md](docs/pace.md) (in Chinese). The measurement method and the CSV columns are described in [docs/methodology.md](docs/methodology.md).
 
